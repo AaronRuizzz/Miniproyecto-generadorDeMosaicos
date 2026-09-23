@@ -27,12 +27,12 @@ target_link_libraries(Videomosaico
         ${OpenCV_LIBS}
 )
 
-# Prueba de OpenCV (fase 0)
+# Prueba de OpenCV
 add_executable(opencv_smoke tests/opencv_smoke.cpp)
 target_link_libraries(opencv_smoke PRIVATE ${OpenCV_LIBS})
 
 # Copiamos las dll de opencv al lado del exe (ffmpeg y mingw a mano)
-# Las de Qt no, si no Qt no encuentra sus plugins
+# Las de Qt no, sino Qt no encuentra sus plugins
 if(WIN32)
     get_target_property(_opencv_core_dll opencv_core IMPORTED_LOCATION_RELEASE)
     get_filename_component(_opencv_bin_dir "${_opencv_core_dll}" DIRECTORY)
