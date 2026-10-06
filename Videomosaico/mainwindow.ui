@@ -107,7 +107,17 @@
                      </property>
                     </widget>
                    </item>
-                   <item row="1" column="0" colspan="2">
+                   <item row="0" column="2">
+                    <widget class="QToolButton" name="btnCamaraA">
+                     <property name="toolTip">
+                      <string>Grabar con la cámara el vídeo del que se sacan las teselas</string>
+                     </property>
+                     <property name="text">
+                      <string>Cámara...</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0" colspan="3">
                     <widget class="QLabel" name="labelInfoVideoA">
                      <property name="text">
                       <string>—</string>
@@ -1531,6 +1541,7 @@
     <addaction name="actionAbrirVideoA" />
     <addaction name="actionAbrirVideoB" />
     <addaction name="actionAbrirImagen" />
+    <addaction name="actionCamara" />
     <addaction name="separator" />
     <addaction name="actionGuardarPng" />
     <addaction name="actionExportarVideo" />
@@ -1562,6 +1573,17 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+I</string>
+   </property>
+  </action>
+  <action name="actionCamara">
+   <property name="text">
+    <string>Abrir &amp;cámara...</string>
+   </property>
+   <property name="toolTip">
+    <string>Grabar con la cámara el vídeo A</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+K</string>
    </property>
   </action>
   <action name="actionGuardarPng">

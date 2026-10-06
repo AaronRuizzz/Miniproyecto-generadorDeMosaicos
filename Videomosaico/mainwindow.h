@@ -32,6 +32,9 @@ protected:
 
 private:
     void elegirVideoA();
+    void cargarVideoA(const QString &nombre);
+    // camara: lo grabado pasa a ser el video A
+    void abrirCamara();
     void crearBiblioteca();
     void actualizarListaBibliotecas(const QString &seleccionar = {});
     void actualizarSeleccionBiblioteca();

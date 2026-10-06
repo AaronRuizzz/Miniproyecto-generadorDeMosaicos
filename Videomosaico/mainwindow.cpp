@@ -3,11 +3,14 @@
 
 #include "core/LibraryCache.h"
 #include "core/TileExtractor.h"
+#include "ui/CamaraDialog.h"
 #include "ui/ImageView.h"
 
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDateTime>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QListWidgetItem>
@@ -37,8 +40,9 @@ MainWindow::MainWindow(QWidget *parent)
     ui->tabModos->setCurrentWidget(ui->tabBiblioteca);
     ui->stackVista->setCurrentWidget(ui->pageResultado);
 
-    ui->scrollVideomosaico->setEnabled(false);
-    ui->scrollFotomosaico->setEnabled(false);
+    // se puede deslizar, pero los controles siguen bloqueados
+    ui->contenidoVideomosaico->setEnabled(false);
+    ui->contenidoFotomosaico->setEnabled(false);
     ui->tabModos->setTabToolTip(1, tr("Disponible en una etapa posterior"));
     ui->tabModos->setTabToolTip(2, tr("Disponible en una etapa posterior"));
 
@@ -66,6 +70,8 @@ MainWindow::MainWindow(QWidget *parent)
         ui->tabModos->setCurrentWidget(ui->tabBiblioteca);
         elegirVideoA();
     });
+    connect(ui->btnCamaraA, &QToolButton::clicked, this, &MainWindow::abrirCamara);
+    connect(ui->actionCamara, &QAction::triggered, this, &MainWindow::abrirCamara);
     connect(ui->btnCrearBiblioteca, &QPushButton::clicked, this, &MainWindow::crearBiblioteca);
     connect(ui->btnVerTeselas, &QPushButton::clicked, this, &MainWindow::mostrarBibliotecaActual);
     connect(ui->listBibliotecas, &QListWidget::currentRowChanged, this, [this](int) {
@@ -124,7 +130,11 @@ void MainWindow::elegirVideoA()
         this, tr("Elegir vídeo A"), {}, tr("Vídeos (*.avi *.mp4 *.mkv *.mov *.webm *.wmv *.m4v);;Todos los ficheros (*)"));
     if (nombre.isEmpty())
         return;
+    cargarVideoA(nombre);
+}
 
+void MainWindow::cargarVideoA(const QString &nombre)
+{
     m_video = ruta(nombre);
     m_infoVideo = probeVideo(m_video);
     ui->editVideoA->setText(QFileInfo(nombre).fileName());
@@ -143,6 +153,22 @@ void MainWindow::elegirVideoA()
     actualizarListaBibliotecas();
     actualizarEstimacion();
     actualizarControles();
+}
+
+void MainWindow::abrirCamara()
+{
+    if (m_trabajando)
+        return;
+    // se queda con las bibliotecas (la cache lo reconoce por la ruta)
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/grabaciones";
+    QDir().mkpath(dir);
+    const QString nombre = dir + QDateTime::currentDateTime().toString("/'camara_'yyyyMMdd_hhmmss'.avi'");
+
+    CamaraDialog dlg(nombre, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    ui->tabModos->setCurrentWidget(ui->tabBiblioteca);
+    cargarVideoA(dlg.video());
 }
 
 void MainWindow::actualizarListaBibliotecas(const QString &seleccionar)
@@ -270,6 +296,8 @@ void MainWindow::actualizarControles()
     const bool libre = !m_trabajando;
     ui->btnVideoA->setEnabled(libre);
     ui->actionAbrirVideoA->setEnabled(libre);
+    ui->btnCamaraA->setEnabled(libre);
+    ui->actionCamara->setEnabled(libre);
     ui->listBibliotecas->setEnabled(libre);
     ui->groupExtraccion->setEnabled(libre && m_infoVideo.ok);
     ui->btnCrearBiblioteca->setEnabled(libre && m_infoVideo.ok);
