@@ -6,26 +6,1602 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>800</width>
-    <height>600</height>
+    <width>1100</width>
+    <height>720</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>MainWindow</string>
+   <string>Videomosaico</string>
   </property>
-  <widget class="QWidget" name="centralwidget"/>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QHBoxLayout" name="layoutCentral">
+    <item>
+     <widget class="QSplitter" name="splitter">
+      <property name="orientation">
+       <enum>Qt::Orientation::Horizontal</enum>
+      </property>
+      <property name="childrenCollapsible">
+       <bool>false</bool>
+      </property>
+      <widget class="QWidget" name="panelControles">
+       <property name="minimumSize">
+        <size>
+         <width>360</width>
+         <height>0</height>
+        </size>
+       </property>
+       <property name="maximumSize">
+        <size>
+         <width>460</width>
+         <height>16777215</height>
+        </size>
+       </property>
+       <layout class="QVBoxLayout" name="layoutControles">
+        <property name="leftMargin">
+         <number>0</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <widget class="QTabWidget" name="tabModos">
+          <property name="currentIndex">
+           <number>0</number>
+          </property>
+          <widget class="QWidget" name="tabBiblioteca">
+           <attribute name="title">
+            <string>Biblioteca</string>
+           </attribute>
+           <layout class="QVBoxLayout" name="layoutTabBiblioteca">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QScrollArea" name="scrollBiblioteca">
+              <property name="frameShape">
+               <enum>QFrame::Shape::NoFrame</enum>
+              </property>
+              <property name="widgetResizable">
+               <bool>true</bool>
+              </property>
+              <widget class="QWidget" name="contenidoBiblioteca">
+               <layout class="QVBoxLayout" name="layoutBiblioteca">
+                <item>
+                 <widget class="QGroupBox" name="groupVideoA">
+                  <property name="title">
+                   <string>Vídeo fuente (A)</string>
+                  </property>
+                  <layout class="QGridLayout" name="layoutVideoA">
+                   <item row="0" column="0">
+                    <widget class="QLineEdit" name="editVideoA">
+                     <property name="readOnly">
+                      <bool>true</bool>
+                     </property>
+                     <property name="placeholderText">
+                      <string>Ningún vídeo seleccionado</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QToolButton" name="btnVideoA">
+                     <property name="toolTip">
+                      <string>Elegir el vídeo del que se sacan las teselas</string>
+                     </property>
+                     <property name="text">
+                      <string>...</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0" colspan="2">
+                    <widget class="QLabel" name="labelInfoVideoA">
+                     <property name="text">
+                      <string>—</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupGuardadas">
+                  <property name="title">
+                   <string>Bibliotecas guardadas de este vídeo</string>
+                  </property>
+                  <layout class="QVBoxLayout" name="layoutGuardadas">
+                   <item>
+                    <widget class="QListWidget" name="listBibliotecas">
+                     <property name="toolTip">
+                      <string>Selecciona una para usarla</string>
+                     </property>
+                     <property name="maximumSize">
+                      <size>
+                       <width>16777215</width>
+                       <height>130</height>
+                      </size>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnEliminarBiblioteca">
+                     <property name="enabled">
+                      <bool>false</bool>
+                     </property>
+                     <property name="text">
+                      <string>Eliminar seleccionada</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupExtraccion">
+                  <property name="title">
+                   <string>Nueva biblioteca</string>
+                  </property>
+                  <layout class="QFormLayout" name="layoutExtraccion">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelTamTesela">
+                     <property name="text">
+                      <string>Tamaño de tesela:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QSpinBox" name="spinTamTesela">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="minimum">
+                      <number>16</number>
+                     </property>
+                     <property name="maximum">
+                      <number>128</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>8</number>
+                     </property>
+                     <property name="value">
+                      <number>32</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="labelMaxTeselas">
+                     <property name="text">
+                      <string>Máximo de teselas:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QSpinBox" name="spinMaxTeselas">
+                     <property name="toolTip">
+                      <string>Más teselas = más colores para elegir, pero tarda más y ocupa más. Un vídeo corto puede dar menos.</string>
+                     </property>
+                     <property name="minimum">
+                      <number>10</number>
+                     </property>
+                     <property name="maximum">
+                      <number>200000</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>100</number>
+                     </property>
+                     <property name="value">
+                      <number>2000</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0" colspan="2">
+                    <widget class="QCheckBox" name="checkTodasTeselas">
+                     <property name="toolTip">
+                      <string>Sin máximo: se guardan todas las teselas distintas que salgan del vídeo</string>
+                     </property>
+                     <property name="text">
+                      <string>Todas las que dé el vídeo</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="0" colspan="2">
+                    <widget class="QCheckBox" name="checkDuplicados">
+                     <property name="text">
+                      <string>Descartar teselas casi repetidas</string>
+                     </property>
+                     <property name="checked">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="0" colspan="2">
+                    <widget class="QLabel" name="labelAyudaExtraccion">
+                     <property name="text">
+                      <string>Se recorre todo el vídeo y se eligen las teselas con los colores más variados.</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="5" column="0" colspan="2">
+                    <widget class="QPushButton" name="btnCrearBiblioteca">
+                     <property name="text">
+                      <string>Crear biblioteca</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupEstadoBiblioteca">
+                  <property name="title">
+                   <string>Biblioteca activa</string>
+                  </property>
+                  <layout class="QVBoxLayout" name="layoutEstadoBiblioteca">
+                   <item>
+                    <widget class="QLabel" name="labelEstadoBiblioteca">
+                     <property name="text">
+                      <string>Sin biblioteca</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnVerTeselas">
+                     <property name="enabled">
+                      <bool>false</bool>
+                     </property>
+                     <property name="text">
+                      <string>Ver hoja de teselas</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <spacer name="espacioBiblioteca">
+                  <property name="orientation">
+                   <enum>Qt::Orientation::Vertical</enum>
+                  </property>
+                 </spacer>
+                </item>
+               </layout>
+              </widget>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="tabVideomosaico">
+           <attribute name="title">
+            <string>Vídeo</string>
+           </attribute>
+           <layout class="QVBoxLayout" name="layoutTabVideomosaico">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QScrollArea" name="scrollVideomosaico">
+              <property name="frameShape">
+               <enum>QFrame::Shape::NoFrame</enum>
+              </property>
+              <property name="widgetResizable">
+               <bool>true</bool>
+              </property>
+              <widget class="QWidget" name="contenidoVideomosaico">
+               <layout class="QVBoxLayout" name="layoutVideomosaico">
+                <item>
+                 <widget class="QGroupBox" name="groupVideoB">
+                  <property name="title">
+                   <string>Vídeo objetivo (B)</string>
+                  </property>
+                  <layout class="QGridLayout" name="layoutVideoB">
+                   <item row="0" column="0">
+                    <widget class="QLineEdit" name="editVideoB">
+                     <property name="readOnly">
+                      <bool>true</bool>
+                     </property>
+                     <property name="placeholderText">
+                      <string>Ningún vídeo seleccionado</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QToolButton" name="btnVideoB">
+                     <property name="toolTip">
+                      <string>Elegir el vídeo que se va a reconstruir</string>
+                     </property>
+                     <property name="text">
+                      <string>...</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0" colspan="2">
+                    <widget class="QLabel" name="labelInfoVideoB">
+                     <property name="text">
+                      <string>—</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupFragmento">
+                  <property name="title">
+                   <string>Fragmento y salida</string>
+                  </property>
+                  <layout class="QFormLayout" name="layoutFragmento">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelInicio">
+                     <property name="text">
+                      <string>Inicio:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QDoubleSpinBox" name="dspinInicio">
+                     <property name="suffix">
+                      <string> s</string>
+                     </property>
+                     <property name="decimals">
+                      <number>1</number>
+                     </property>
+                     <property name="maximum">
+                      <double>36000.0</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="labelDuracion">
+                     <property name="text">
+                      <string>Duración:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QDoubleSpinBox" name="dspinDuracion">
+                     <property name="suffix">
+                      <string> s</string>
+                     </property>
+                     <property name="decimals">
+                      <number>1</number>
+                     </property>
+                     <property name="minimum">
+                      <double>0.5</double>
+                     </property>
+                     <property name="maximum">
+                      <double>600.0</double>
+                     </property>
+                     <property name="value">
+                      <double>3.0</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0">
+                    <widget class="QLabel" name="labelFps">
+                     <property name="text">
+                      <string>FPS de salida:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="1">
+                    <widget class="QSpinBox" name="spinFps">
+                     <property name="minimum">
+                      <number>1</number>
+                     </property>
+                     <property name="maximum">
+                      <number>60</number>
+                     </property>
+                     <property name="value">
+                      <number>10</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="0" colspan="2">
+                    <widget class="QLabel" name="labelInfoFragmento">
+                     <property name="text">
+                      <string>Elige el vídeo B</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupParamVideo">
+                  <property name="title">
+                   <string>Mosaico</string>
+                  </property>
+                  <layout class="QFormLayout" name="layoutParamVideo">
+                   <item row="0" column="0" colspan="2">
+                    <widget class="QPushButton" name="btnAjustesFoto">
+                     <property name="toolTip">
+                      <string>Pone aquí los mismos valores que en la pestaña Foto</string>
+                     </property>
+                     <property name="text">
+                      <string>Copiar los ajustes de Foto</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="labelAlfaVideo">
+                     <property name="text">
+                      <string>Peso de la textura:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QDoubleSpinBox" name="dspinAlfaVideo">
+                     <property name="toolTip">
+                      <string>0 = solo color, 1 = solo textura</string>
+                     </property>
+                     <property name="maximum">
+                      <double>1.0</double>
+                     </property>
+                     <property name="singleStep">
+                      <double>0.1</double>
+                     </property>
+                     <property name="value">
+                      <double>0.2</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0">
+                    <widget class="QLabel" name="labelSolapeVideo">
+                     <property name="text">
+                      <string>Solapamiento:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="1">
+                    <widget class="QSpinBox" name="spinSolapeVideo">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="maximum">
+                      <number>16</number>
+                     </property>
+                     <property name="value">
+                      <number>0</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="0">
+                    <widget class="QLabel" name="labelMezclaVideo">
+                     <property name="text">
+                      <string>Mezcla:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="1">
+                    <widget class="QComboBox" name="comboMezclaVideo">
+                     <item>
+                      <property name="text">
+                       <string>Corte duro</string>
+                      </property>
+                     </item>
+                     <item>
+                      <property name="text">
+                       <string>Feathering</string>
+                      </property>
+                     </item>
+                     <item>
+                      <property name="text">
+                       <string>Multibanda</string>
+                      </property>
+                     </item>
+                    </widget>
+                   </item>
+                   <item row="4" column="0">
+                    <widget class="QLabel" name="labelColumnasVideo">
+                     <property name="text">
+                      <string>Teselas a lo ancho:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="1">
+                    <widget class="QSpinBox" name="spinColumnasVideo">
+                     <property name="toolTip">
+                      <string>Cuantas teselas caben en el ancho de cada fotograma</string>
+                     </property>
+                     <property name="minimum">
+                      <number>10</number>
+                     </property>
+                     <property name="maximum">
+                      <number>200</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>5</number>
+                     </property>
+                     <property name="value">
+                      <number>60</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="5" column="0">
+                    <widget class="QLabel" name="labelTamCeldaVideo">
+                     <property name="text">
+                      <string>Tamaño de cada tesela:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="5" column="1">
+                    <widget class="QSpinBox" name="spinTamCeldaVideo">
+                     <property name="toolTip">
+                      <string>Píxeles de cada tesela en el vídeo. Más pequeño = más teselas en el mismo tamaño de vídeo</string>
+                     </property>
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="minimum">
+                      <number>4</number>
+                     </property>
+                     <property name="maximum">
+                      <number>256</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>4</number>
+                     </property>
+                     <property name="value">
+                      <number>32</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="6" column="0">
+                    <widget class="QLabel" name="labelAjusteColorVideo">
+                     <property name="text">
+                      <string>Ajuste de color:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="6" column="1">
+                    <widget class="QSpinBox" name="spinAjusteColorVideo">
+                     <property name="toolTip">
+                      <string>Cuánto se tiñe cada tesela hacia el color de su zona (0 % = teselas tal cual)</string>
+                     </property>
+                     <property name="suffix">
+                      <string> %</string>
+                     </property>
+                     <property name="maximum">
+                      <number>100</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>10</number>
+                     </property>
+                     <property name="value">
+                      <number>30</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="7" column="0">
+                    <widget class="QLabel" name="labelBusquedaVideo">
+                     <property name="text">
+                      <string>Búsqueda:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="7" column="1">
+                    <widget class="QComboBox" name="comboBusquedaVideo">
+                     <property name="toolTip">
+                      <string>Exhaustiva: compara con todas las teselas. FLANN: kd-tree aproximado, más rápido con bibliotecas grandes</string>
+                     </property>
+                     <item>
+                      <property name="text">
+                       <string>Exhaustiva</string>
+                      </property>
+                     </item>
+                     <item>
+                      <property name="text">
+                       <string>FLANN (kd-tree)</string>
+                      </property>
+                     </item>
+                    </widget>
+                   </item>
+                   <item row="8" column="0" colspan="2">
+                    <widget class="QCheckBox" name="checkRepeticionesVideo">
+                     <property name="text">
+                      <string>Evitar teselas repetidas juntas</string>
+                     </property>
+                     <property name="checked">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="9" column="0" colspan="2">
+                    <widget class="QLabel" name="labelTamResultadoVideo">
+                     <property name="text">
+                      <string>—</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupTemporal">
+                  <property name="title">
+                   <string>Coherencia temporal</string>
+                  </property>
+                  <property name="checkable">
+                   <bool>true</bool>
+                  </property>
+                  <property name="checked">
+                   <bool>true</bool>
+                  </property>
+                  <layout class="QFormLayout" name="layoutTemporal">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelLambda">
+                     <property name="text">
+                      <string>Penalización (λ):</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QDoubleSpinBox" name="dspinLambda">
+                     <property name="toolTip">
+                      <string>Coste extra por cambiar de tesela entre fotogramas</string>
+                     </property>
+                     <property name="decimals">
+                      <number>3</number>
+                     </property>
+                     <property name="maximum">
+                      <double>10.0</double>
+                     </property>
+                     <property name="singleStep">
+                      <double>0.01</double>
+                     </property>
+                     <property name="value">
+                      <double>0.05</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0" colspan="2">
+                    <widget class="QCheckBox" name="checkCortes">
+                     <property name="text">
+                      <string>Reiniciar en cortes de escena</string>
+                     </property>
+                     <property name="checked">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="btnGenerarVideo">
+                  <property name="text">
+                   <string>Generar videomosaico</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="labelResumenVideo">
+                  <property name="text">
+                   <string/>
+                  </property>
+                  <property name="wordWrap">
+                   <bool>true</bool>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupFiltrosVideo">
+                  <property name="title">
+                   <string>Filtros</string>
+                  </property>
+                  <layout class="QFormLayout" name="layoutFiltrosVideo">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelFiltroVideo">
+                     <property name="text">
+                      <string>Filtro:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <layout class="QHBoxLayout" name="layoutNuevoFiltroVideo">
+                     <item>
+                        <widget class="QComboBox" name="comboFiltroVideo"></widget>
+                     </item>
+                     <item>
+                      <widget class="QPushButton" name="btnAnadirFiltroVideo">
+                       <property name="toolTip">
+                        <string>Añade este filtro al final de la cadena</string>
+                       </property>
+                       <property name="text">
+                        <string>Añadir</string>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                   <item row="1" column="0" colspan="2">
+                    <widget class="QLabel" name="labelSinFiltrosVideo">
+                     <property name="text">
+                      <string>Sin filtros. Elige uno y pulsa Añadir; puedes poner varios, cada uno con su color.</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0" colspan="2">
+                    <widget class="QListWidget" name="listFiltrosVideo">
+                     <property name="toolTip">
+                      <string>Se aplican de arriba abajo. Casilla = activar/desactivar, Ajustar = parámetros y fórmula</string>
+                     </property>
+                     <property name="selectionMode">
+                      <enum>QAbstractItemView::SelectionMode::NoSelection</enum>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="0" colspan="2">
+                    <layout class="QHBoxLayout" name="layoutBotonesFiltroVideo">
+                     <item>
+                      <widget class="QPushButton" name="btnCompararFiltroVideo">
+                       <property name="toolTip">
+                        <string>Ver los filtros y el original a la vez</string>
+                       </property>
+                       <property name="text">
+                        <string>Comparar / histogramas</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QPushButton" name="btnQuitarFiltroVideo">
+                       <property name="toolTip">
+                        <string>Quitar todos los filtros</string>
+                       </property>
+                       <property name="text">
+                        <string>Quitar todos</string>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <spacer name="espacioVideomosaico">
+                  <property name="orientation">
+                   <enum>Qt::Orientation::Vertical</enum>
+                  </property>
+                 </spacer>
+                </item>
+               </layout>
+              </widget>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="tabFotomosaico">
+           <attribute name="title">
+            <string>Foto</string>
+           </attribute>
+           <layout class="QVBoxLayout" name="layoutTabFotomosaico">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QScrollArea" name="scrollFotomosaico">
+              <property name="frameShape">
+               <enum>QFrame::Shape::NoFrame</enum>
+              </property>
+              <property name="widgetResizable">
+               <bool>true</bool>
+              </property>
+              <widget class="QWidget" name="contenidoFotomosaico">
+               <layout class="QVBoxLayout" name="layoutFotomosaico">
+                <item>
+                 <widget class="QGroupBox" name="groupImagen">
+                  <property name="title">
+                   <string>Imagen objetivo</string>
+                  </property>
+                  <layout class="QGridLayout" name="layoutImagen">
+                   <item row="0" column="0">
+                    <widget class="QLineEdit" name="editImagen">
+                     <property name="readOnly">
+                      <bool>true</bool>
+                     </property>
+                     <property name="placeholderText">
+                      <string>Ninguna imagen seleccionada</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QToolButton" name="btnImagen">
+                     <property name="toolTip">
+                      <string>Elegir la imagen que se va a reconstruir</string>
+                     </property>
+                     <property name="text">
+                      <string>...</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0" colspan="2">
+                    <widget class="QLabel" name="labelInfoImagen">
+                     <property name="text">
+                      <string>—</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupParamFoto">
+                  <property name="title">
+                   <string>Mosaico</string>
+                  </property>
+                  <layout class="QFormLayout" name="layoutParamFoto">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelAlfaFoto">
+                     <property name="text">
+                      <string>Peso de la textura:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QDoubleSpinBox" name="dspinAlfaFoto">
+                     <property name="toolTip">
+                      <string>0 = solo color, 1 = solo textura</string>
+                     </property>
+                     <property name="maximum">
+                      <double>1.0</double>
+                     </property>
+                     <property name="singleStep">
+                      <double>0.1</double>
+                     </property>
+                     <property name="value">
+                      <double>0.2</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="labelSolapeFoto">
+                     <property name="text">
+                      <string>Solapamiento:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QSpinBox" name="spinSolapeFoto">
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="maximum">
+                      <number>16</number>
+                     </property>
+                     <property name="value">
+                      <number>0</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0">
+                    <widget class="QLabel" name="labelMezclaFoto">
+                     <property name="text">
+                      <string>Mezcla:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="1">
+                    <widget class="QComboBox" name="comboMezclaFoto">
+                     <item>
+                      <property name="text">
+                       <string>Corte duro</string>
+                      </property>
+                     </item>
+                     <item>
+                      <property name="text">
+                       <string>Feathering</string>
+                      </property>
+                     </item>
+                     <item>
+                      <property name="text">
+                       <string>Multibanda</string>
+                      </property>
+                     </item>
+                    </widget>
+                   </item>
+                   <item row="3" column="0">
+                    <widget class="QLabel" name="labelColumnasFoto">
+                     <property name="text">
+                      <string>Teselas a lo ancho:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="1">
+                    <widget class="QSpinBox" name="spinColumnasFoto">
+                     <property name="toolTip">
+                      <string>Cuantas teselas caben en el ancho de la imagen</string>
+                     </property>
+                     <property name="minimum">
+                      <number>10</number>
+                     </property>
+                     <property name="maximum">
+                      <number>200</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>5</number>
+                     </property>
+                     <property name="value">
+                      <number>60</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="0">
+                    <widget class="QLabel" name="labelTamCeldaFoto">
+                     <property name="text">
+                      <string>Tamaño de cada tesela:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="1">
+                    <widget class="QSpinBox" name="spinTamCeldaFoto">
+                     <property name="toolTip">
+                      <string>Píxeles de cada tesela en el resultado. Más pequeño = más teselas en el mismo tamaño de imagen</string>
+                     </property>
+                     <property name="suffix">
+                      <string> px</string>
+                     </property>
+                     <property name="minimum">
+                      <number>4</number>
+                     </property>
+                     <property name="maximum">
+                      <number>256</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>4</number>
+                     </property>
+                     <property name="value">
+                      <number>32</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="5" column="0">
+                    <widget class="QLabel" name="labelAjusteColorFoto">
+                     <property name="text">
+                      <string>Ajuste de color:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="5" column="1">
+                    <widget class="QSpinBox" name="spinAjusteColorFoto">
+                     <property name="toolTip">
+                      <string>Cuánto se tiñe cada tesela hacia el color de su zona (0 % = teselas tal cual)</string>
+                     </property>
+                     <property name="suffix">
+                      <string> %</string>
+                     </property>
+                     <property name="maximum">
+                      <number>100</number>
+                     </property>
+                     <property name="singleStep">
+                      <number>10</number>
+                     </property>
+                     <property name="value">
+                      <number>30</number>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="8" column="0" colspan="2">
+                    <widget class="QLabel" name="labelTamResultadoFoto">
+                     <property name="text">
+                      <string>—</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="6" column="0">
+                    <widget class="QLabel" name="labelBusquedaFoto">
+                     <property name="text">
+                      <string>Búsqueda:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="6" column="1">
+                    <widget class="QComboBox" name="comboBusquedaFoto">
+                     <property name="toolTip">
+                      <string>Exhaustiva: compara con todas las teselas. FLANN: kd-tree aproximado, más rápido con bibliotecas grandes</string>
+                     </property>
+                     <item>
+                      <property name="text">
+                       <string>Exhaustiva</string>
+                      </property>
+                     </item>
+                     <item>
+                      <property name="text">
+                       <string>FLANN (kd-tree)</string>
+                      </property>
+                     </item>
+                    </widget>
+                   </item>
+                   <item row="7" column="0" colspan="2">
+                    <widget class="QCheckBox" name="checkRepeticiones">
+                     <property name="text">
+                      <string>Evitar teselas repetidas juntas</string>
+                     </property>
+                     <property name="checked">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QPushButton" name="btnGenerarFoto">
+                  <property name="text">
+                   <string>Generar fotomosaico</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QGroupBox" name="groupFiltrosFoto">
+                  <property name="title">
+                   <string>Filtros</string>
+                  </property>
+                  <layout class="QFormLayout" name="layoutFiltrosFoto">
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="labelFiltroFoto">
+                     <property name="text">
+                      <string>Filtro:</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <layout class="QHBoxLayout" name="layoutNuevoFiltroFoto">
+                     <item>
+                        <widget class="QComboBox" name="comboFiltroFoto"></widget>
+                     </item>
+                     <item>
+                      <widget class="QPushButton" name="btnAnadirFiltroFoto">
+                       <property name="toolTip">
+                        <string>Añade este filtro al final de la cadena</string>
+                       </property>
+                       <property name="text">
+                        <string>Añadir</string>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                   <item row="1" column="0" colspan="2">
+                    <widget class="QLabel" name="labelSinFiltrosFoto">
+                     <property name="text">
+                      <string>Sin filtros. Elige uno y pulsa Añadir; puedes poner varios, cada uno con su color.</string>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0" colspan="2">
+                    <widget class="QListWidget" name="listFiltrosFoto">
+                     <property name="toolTip">
+                      <string>Se aplican de arriba abajo. Casilla = activar/desactivar, Ajustar = parámetros y fórmula</string>
+                     </property>
+                     <property name="selectionMode">
+                      <enum>QAbstractItemView::SelectionMode::NoSelection</enum>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="0" colspan="2">
+                    <layout class="QHBoxLayout" name="layoutBotonesFiltroFoto">
+                     <item>
+                      <widget class="QPushButton" name="btnCompararFiltroFoto">
+                       <property name="toolTip">
+                        <string>Ver los filtros y el original a la vez</string>
+                       </property>
+                       <property name="text">
+                        <string>Comparar / histogramas</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QPushButton" name="btnQuitarFiltroFoto">
+                       <property name="toolTip">
+                        <string>Quitar todos los filtros</string>
+                       </property>
+                       <property name="text">
+                        <string>Quitar todos</string>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </widget>
+                </item>
+                <item>
+                 <spacer name="espacioFotomosaico">
+                  <property name="orientation">
+                   <enum>Qt::Orientation::Vertical</enum>
+                  </property>
+                 </spacer>
+                </item>
+               </layout>
+              </widget>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="panelVista">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <layout class="QVBoxLayout" name="layoutVista">
+        <property name="leftMargin">
+         <number>0</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <widget class="QStackedWidget" name="stackVista">
+          <property name="currentIndex">
+           <number>0</number>
+          </property>
+          <widget class="QWidget" name="pageResultado">
+           <layout class="QVBoxLayout" name="layoutPageResultado">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <layout class="QHBoxLayout" name="layoutBarraVista">
+              <item>
+               <widget class="QLabel" name="labelMostrar">
+                <property name="text">
+                 <string>Mostrar:</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QComboBox" name="comboVista">
+                <item>
+                 <property name="text">
+                  <string>Resultado</string>
+                 </property>
+                </item>
+                <item>
+                 <property name="text">
+                  <string>Original</string>
+                 </property>
+                </item>
+                <item>
+                 <property name="text">
+                  <string>Lado a lado</string>
+                 </property>
+                </item>
+               </widget>
+              </item>
+              <item>
+               <spacer name="espacioBarraVista">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Horizontal</enum>
+                </property>
+               </spacer>
+              </item>
+              <item>
+               <widget class="QToolButton" name="btnZoomMenos">
+                <property name="toolTip">
+                 <string>Alejar</string>
+                </property>
+                <property name="text">
+                 <string>−</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QToolButton" name="btnZoomAjustar">
+                <property name="toolTip">
+                 <string>Ajustar a la ventana</string>
+                </property>
+                <property name="text">
+                 <string>Ajustar</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QToolButton" name="btnZoomMas">
+                <property name="toolTip">
+                 <string>Acercar</string>
+                </property>
+                <property name="text">
+                 <string>+</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <widget class="QGraphicsView" name="vistaPrincipal">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                <horstretch>0</horstretch>
+                <verstretch>1</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="dragMode">
+               <enum>QGraphicsView::DragMode::ScrollHandDrag</enum>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="pageFiltro">
+           <layout class="QVBoxLayout" name="layoutPageFiltro">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <layout class="QHBoxLayout" name="layoutBarraFiltro">
+              <item>
+               <widget class="QLabel" name="labelTituloFiltro">
+                <property name="text">
+                 <string>Comparación: Invertir colores</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <spacer name="espacioBarraFiltro">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Horizontal</enum>
+                </property>
+               </spacer>
+              </item>
+              <item>
+               <widget class="QLabel" name="labelModoComparar">
+                <property name="text">
+                 <string>Ver:</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QComboBox" name="comboModoComparar">
+                <property name="toolTip">
+                 <string>Antes / después: todos los filtros frente al original. Paso a paso: una franja por filtro</string>
+                </property>
+                <item>
+                 <property name="text">
+                  <string>Antes / después</string>
+                 </property>
+                </item>
+                <item>
+                 <property name="text">
+                  <string>Paso a paso</string>
+                 </property>
+                </item>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="btnVolverResultado">
+                <property name="text">
+                 <string>Volver</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <widget class="QGraphicsView" name="vistaFiltro">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                <horstretch>0</horstretch>
+                <verstretch>1</verstretch>
+               </sizepolicy>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="layoutDivision">
+              <item>
+               <widget class="QLabel" name="labelLadoFiltro">
+                <property name="text">
+                 <string>Con filtros</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QSlider" name="sliderDivision">
+                <property name="toolTip">
+                 <string>Mueve la barra (o arrastra sobre la imagen) para ver la parte con filtro</string>
+                </property>
+                <property name="maximum">
+                 <number>1000</number>
+                </property>
+                <property name="value">
+                 <number>0</number>
+                </property>
+                <property name="orientation">
+                 <enum>Qt::Orientation::Horizontal</enum>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QLabel" name="labelLadoOriginal">
+                <property name="text">
+                 <string>Original</string>
+                </property>
+               </widget>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="layoutReproduccion">
+          <item>
+           <widget class="QToolButton" name="btnPlay">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="toolTip">
+             <string>Reproducir / pausar</string>
+            </property>
+            <property name="text">
+             <string>▶</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QSlider" name="sliderTiempo">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLabel" name="labelTiempo">
+            <property name="text">
+             <string>00:00 / 00:00</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="layoutExportar">
+          <item>
+           <spacer name="espacioExportar">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btnGuardarPng">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="text">
+             <string>Guardar fotograma...</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btnExportarVideo">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="text">
+             <string>Exportar vídeo...</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="layoutProgreso">
+          <item>
+           <widget class="QLabel" name="labelEtapa">
+            <property name="minimumSize">
+             <size>
+              <width>200</width>
+              <height>0</height>
+             </size>
+            </property>
+            <property name="text">
+             <string>Listo</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QProgressBar" name="progressBar">
+            <property name="value">
+             <number>0</number>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btnCancelar">
+            <property name="enabled">
+             <bool>false</bool>
+            </property>
+            <property name="text">
+             <string>Cancelar</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </widget>
+     </widget>
+    </item>
+   </layout>
+  </widget>
   <widget class="QMenuBar" name="menubar">
    <property name="geometry">
     <rect>
      <x>0</x>
      <y>0</y>
-     <width>800</width>
-     <height>17</height>
+     <width>1280</width>
+     <height>21</height>
     </rect>
    </property>
+   <widget class="QMenu" name="menuArchivo">
+    <property name="title">
+     <string>&amp;Archivo</string>
+    </property>
+    <addaction name="actionAbrirVideoA" />
+    <addaction name="actionAbrirVideoB" />
+    <addaction name="actionAbrirImagen" />
+    <addaction name="separator" />
+    <addaction name="actionGuardarPng" />
+    <addaction name="actionExportarVideo" />
+    <addaction name="separator" />
+    <addaction name="actionSalir" />
+   </widget>
+   <addaction name="menuArchivo" />
   </widget>
-  <widget class="QStatusBar" name="statusbar"/>
+  <widget class="QStatusBar" name="statusbar" />
+  <action name="actionAbrirVideoA">
+   <property name="text">
+    <string>Abrir vídeo &amp;A...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+O</string>
+   </property>
+  </action>
+  <action name="actionAbrirVideoB">
+   <property name="text">
+    <string>Abrir vídeo &amp;B...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+B</string>
+   </property>
+  </action>
+  <action name="actionAbrirImagen">
+   <property name="text">
+    <string>Abrir &amp;imagen...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+I</string>
+   </property>
+  </action>
+  <action name="actionGuardarPng">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Guardar fotograma...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+S</string>
+   </property>
+  </action>
+  <action name="actionExportarVideo">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Exportar vídeo...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+E</string>
+   </property>
+  </action>
+  <action name="actionSalir">
+   <property name="text">
+    <string>&amp;Salir</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Q</string>
+   </property>
+  </action>
  </widget>
- <resources/>
- <connections/>
+ <resources />
+ <connections>
+  <connection>
+   <sender>actionSalir</sender>
+   <signal>triggered()</signal>
+   <receiver>MainWindow</receiver>
+   <slot>close()</slot>
+  </connection>
+ </connections>
 </ui>
