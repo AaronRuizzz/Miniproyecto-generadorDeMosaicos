@@ -20,6 +20,7 @@ add_library(videomosaico_core STATIC
     src/core/TileDescriptor.h src/core/TileDescriptor.cpp
     src/core/TileLibrary.h src/core/TileLibrary.cpp
     src/core/LibraryCache.h src/core/LibraryCache.cpp
+    src/core/Camera.h src/core/Camera.cpp
 )
 target_include_directories(videomosaico_core PUBLIC src)
 target_link_libraries(videomosaico_core PUBLIC ${OpenCV_LIBS})
@@ -32,6 +33,7 @@ qt_add_executable(Videomosaico
     mainwindow.ui
     src/ui/Worker.h src/ui/Worker.cpp
     src/ui/ImageView.h src/ui/ImageView.cpp
+    src/ui/CamaraDialog.h src/ui/CamaraDialog.cpp src/ui/CamaraDialog.ui
 )
 
 target_link_libraries(Videomosaico
