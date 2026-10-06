@@ -12,19 +12,33 @@ message(STATUS "OpenCV ${OpenCV_VERSION} en ${OpenCV_DIR}")
 
 qt_standard_project_setup()
 
+# Nucleo para crear y guardar bibliotecas de teselas
+add_library(videomosaico_core STATIC
+    src/core/Tile.h
+    src/core/ImageIO.h src/core/ImageIO.cpp
+    src/core/TileExtractor.h src/core/TileExtractor.cpp
+    src/core/TileDescriptor.h src/core/TileDescriptor.cpp
+    src/core/TileLibrary.h src/core/TileLibrary.cpp
+    src/core/LibraryCache.h src/core/LibraryCache.cpp
+)
+target_include_directories(videomosaico_core PUBLIC src)
+target_link_libraries(videomosaico_core PUBLIC ${OpenCV_LIBS})
+
 qt_add_executable(Videomosaico
     WIN32 MACOSX_BUNDLE
     main.cpp
     mainwindow.cpp
     mainwindow.h
     mainwindow.ui
+    src/ui/Worker.h src/ui/Worker.cpp
+    src/ui/ImageView.h src/ui/ImageView.cpp
 )
 
 target_link_libraries(Videomosaico
     PRIVATE
         Qt::Core
         Qt::Widgets
-        ${OpenCV_LIBS}
+        videomosaico_core
 )
 
 # Prueba de OpenCV
