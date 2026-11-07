@@ -1,10 +1,14 @@
 #include "ui/ImageView.h"
 
 #include <QEvent>
+#include <QFontMetrics>
 #include <QGraphicsPixmapItem>
+#include <QGraphicsRectItem>
 #include <QGraphicsScene>
+#include <QGraphicsSimpleTextItem>
 #include <QGraphicsView>
 #include <QImage>
+#include <QPen>
 #include <QPixmap>
 #include <QWheelEvent>
 
@@ -32,12 +36,63 @@ void ImageView::setImage(const cv::Mat &bgr)
     m_scene->setSceneRect(m_item->boundingRect());
     if (cambiaTamano || m_fitMode)
         fit();
+    else
+        colocarEtiquetas();
 }
 
 void ImageView::clear()
 {
     m_item->setPixmap(QPixmap());
     m_scene->setSceneRect(QRectF());
+    setBandLabels({});
+}
+
+void ImageView::setBandLabels(const std::vector<BandLabel> &labels)
+{
+    m_labels = labels;
+    colocarEtiquetas();
+}
+
+void ImageView::colocarEtiquetas()
+{
+    for (QGraphicsItem *it : m_labelItems) {
+        m_scene->removeItem(it);
+        delete it;
+    }
+    m_labelItems.clear();
+    if (!hasImage())
+        return;
+
+    // lo que mide un pixel de pantalla en la imagen, para que no cambien con el zoom
+    const double scale = m_view->transform().m11();
+    const double px = scale > 0.0 ? 1.0 / scale : 1.0;
+    const QFontMetrics fm(m_view->font());
+    for (const BandLabel &l : m_labels) {
+        auto *bar = new QGraphicsRectItem(l.x0, 0.0, l.x1 - l.x0, 6.0 * px);
+        bar->setBrush(l.color);
+        bar->setPen(Qt::NoPen);
+        bar->setZValue(1);
+        m_scene->addItem(bar);
+        m_labelItems.push_back(bar);
+
+        // texto largo si cabe en la franja, si no el corto
+        const double anchoPantalla = (l.x1 - l.x0) * scale;
+        const QString txt = fm.horizontalAdvance(l.text) + 24 < anchoPantalla ? l.text : l.shortText;
+        if (txt.isEmpty() || fm.horizontalAdvance(txt) + 12 > anchoPantalla)
+            continue;
+        auto *fondo = new QGraphicsRectItem(0.0, 0.0, fm.horizontalAdvance(txt) + 12, fm.height() + 6);
+        fondo->setBrush(QColor(0, 0, 0, 170));
+        fondo->setPen(QPen(l.color, 2));
+        fondo->setFlag(QGraphicsItem::ItemIgnoresTransformations);
+        fondo->setPos(l.x0 + 6.0 * px, 10.0 * px);
+        fondo->setZValue(2);
+        auto *texto = new QGraphicsSimpleTextItem(txt, fondo);
+        texto->setBrush(Qt::white);
+        texto->setFont(m_view->font());
+        texto->setPos(6, 3);
+        m_scene->addItem(fondo);
+        m_labelItems.push_back(fondo);
+    }
 }
 
 bool ImageView::hasImage() const
@@ -61,6 +116,7 @@ void ImageView::fit()
     if (hasImage())
         m_view->fitInView(m_item, Qt::KeepAspectRatio);
     actualizarSuavizado();
+    colocarEtiquetas();
 }
 
 void ImageView::zoom(double factor)
@@ -70,6 +126,7 @@ void ImageView::zoom(double factor)
     m_fitMode = false;
     m_view->scale(factor, factor);
     actualizarSuavizado();
+    colocarEtiquetas();
 }
 
 void ImageView::actualizarSuavizado()

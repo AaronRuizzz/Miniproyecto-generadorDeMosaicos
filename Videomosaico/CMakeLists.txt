@@ -12,7 +12,7 @@ message(STATUS "OpenCV ${OpenCV_VERSION} en ${OpenCV_DIR}")
 
 qt_standard_project_setup()
 
-# Nucleo para crear y guardar bibliotecas de teselas
+# Nucleo (solo OpenCV, sin Qt)
 add_library(videomosaico_core STATIC
     src/core/Tile.h
     src/core/ImageIO.h src/core/ImageIO.cpp
@@ -20,7 +20,10 @@ add_library(videomosaico_core STATIC
     src/core/TileDescriptor.h src/core/TileDescriptor.cpp
     src/core/TileLibrary.h src/core/TileLibrary.cpp
     src/core/LibraryCache.h src/core/LibraryCache.cpp
+    src/core/TileIndex.h src/core/TileIndex.cpp
+    src/core/MosaicBuilder.h src/core/MosaicBuilder.cpp
     src/core/Camera.h src/core/Camera.cpp
+    src/core/Filters.h src/core/Filters.cpp src/core/FilterCatalog.cpp
 )
 target_include_directories(videomosaico_core PUBLIC src)
 target_link_libraries(videomosaico_core PUBLIC ${OpenCV_LIBS})
@@ -34,6 +37,9 @@ qt_add_executable(Videomosaico
     src/ui/Worker.h src/ui/Worker.cpp
     src/ui/ImageView.h src/ui/ImageView.cpp
     src/ui/CamaraDialog.h src/ui/CamaraDialog.cpp src/ui/CamaraDialog.ui
+    src/ui/PanelFiltros.h src/ui/PanelFiltros.cpp
+    src/ui/FilterDialog.h src/ui/FilterDialog.cpp
+    src/ui/HistogramPanel.h src/ui/HistogramPanel.cpp
 )
 
 target_link_libraries(Videomosaico
