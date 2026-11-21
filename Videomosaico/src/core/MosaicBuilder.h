@@ -21,7 +21,7 @@ struct MosaicParams {
     int cellSize = 0;          // px de cada tesela en el resultado (0 = los de la biblioteca)
     int overlap = 0;           // px que se solapan dos teselas vecinas (en el resultado)
     Blend blend = Blend::HardCut;
-    int bands = 2;             // niveles de la mezcla multibanda (con teselas pequenas mas niveles emborronan)
+    int bands = 0;             // niveles de la mezcla multibanda (0 = segun el solape; demasiados emborronan)
     bool useFlann = false;     // buscar con kd-tree en vez de mirar todas
 };
 

@@ -166,7 +166,15 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->btnGenerarFoto, &QPushButton::clicked, this, &MainWindow::generarFotomosaico);
     for (QSpinBox *s : {ui->spinColumnasFoto, ui->spinTamCeldaFoto, ui->spinSolapeFoto})
         connect(s, &QSpinBox::valueChanged, this, &MainWindow::actualizarTamResultado);
-    connect(ui->comboMezclaFoto, &QComboBox::currentIndexChanged, this, &MainWindow::actualizarTamResultado);
+    connect(ui->comboMezclaFoto, &QComboBox::currentIndexChanged, this, [this](int i) {
+        // sin solape la mezcla no cambia nada: se pone un cuarto de tesela (hasta 16 px)
+        if (static_cast<Blend>(i) != Blend::HardCut && ui->spinSolapeFoto->value() == 0)
+            ui->spinSolapeFoto->setValue(std::clamp(ui->spinTamCeldaFoto->value() / 4, 1, 16));
+        actualizarTamResultado();
+        // si ya hay mosaico se rehace para que se vea el cambio
+        if (!m_mosaico.empty())
+            generarFotomosaico();
+    });
 
     // vista
     connect(ui->tabModos, &QTabWidget::currentChanged, this, [this] {

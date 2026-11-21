@@ -236,7 +236,8 @@ cv::Mat MosaicEngine::compose(const Selection& sel) const
     const std::vector<int> by = ownBounds(m_ys, cell, m_size.height);
     auto own = [&](int r, int c) { return cv::Rect(bx[c], by[r], bx[c + 1] - bx[c], by[r + 1] - by[r]); };
 
-    const Blend mode = m_params.overlap > 0 || m_params.blend == Blend::MultiBand ? m_params.blend : Blend::HardCut;
+    // sin solape las tres mezclas dan lo mismo (la multibanda reconstruiria el corte duro)
+    const Blend mode = m_params.overlap > 0 ? m_params.blend : Blend::HardCut;
 
     if (mode == Blend::Feather) {
         cv::Mat acc(m_size, CV_32FC3, cv::Scalar::all(0)), wsum(m_size, CV_32F, cv::Scalar(0));
@@ -282,7 +283,10 @@ cv::Mat MosaicEngine::compose(const Selection& sel) const
     // multibanda con piramides laplacianas. las teselas de la misma paridad (fila, columna) no se
     // solapan, asi que bastan 4 capas del tamano entero. en cada capa sus teselas completas (con el
     // solape) encima del corte duro y su mascara es la zona propia: las mascaras suman 1 en todos los niveles
-    const int levels = std::max(1, m_params.bands);
+    // bands <= 0: niveles segun el solape (cada nivel dobla el ancho del fundido: ~log2(solape))
+    const int levels = m_params.bands > 0
+                           ? m_params.bands
+                           : std::max(1, static_cast<int>(std::floor(std::log2(static_cast<double>(m_params.overlap)))));
     std::vector<cv::Mat> acc(levels + 1);
     for (int capa = 0; capa < 4; ++capa) {
         cv::Mat img = out.clone();

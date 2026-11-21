@@ -926,7 +926,7 @@
                       <string> px</string>
                      </property>
                      <property name="maximum">
-                      <number>16</number>
+                      <number>64</number>
                      </property>
                      <property name="value">
                       <number>0</number>
