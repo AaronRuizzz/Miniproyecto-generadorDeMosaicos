@@ -13,6 +13,7 @@ class QGroupBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+class QTimer;
 
 // panel de filtros de una pestaña: lista de filtros (capas) con su color, intensidad y orden
 class PanelFiltros : public QObject
@@ -70,5 +71,7 @@ private:
     void actualizarTitulo();
 
     Widgets m_w;
+    QComboBox *m_categoria = nullptr;
+    QTimer *m_transicion = nullptr;
     std::vector<Capa> m_capas;
 };

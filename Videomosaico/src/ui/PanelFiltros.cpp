@@ -1,5 +1,6 @@
 #include "ui/PanelFiltros.h"
 #include "ui/FilterDialog.h"
+#include <QFormLayout>
 #include <QVBoxLayout>
 
 #include <QCheckBox>
@@ -10,6 +11,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QToolButton>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -28,6 +30,14 @@ QColor PanelFiltros::color(int i)
 
 PanelFiltros::PanelFiltros(const Widgets &w, QObject *parent) : QObject(parent), m_w(w)
 {
+    m_transicion = new QTimer(this);
+    m_transicion->setInterval(30);
+    m_categoria = new QComboBox(m_w.grupo);
+    m_categoria->setObjectName("comboCategoria" + m_w.combo->objectName());
+    m_categoria->addItems({tr("Histograma"), tr("OpenCV")});
+    if (auto *form = qobject_cast<QFormLayout *>(m_w.grupo->layout()))
+        form->insertRow(0, tr("Categoría:"), m_categoria);
+    connect(m_categoria, &QComboBox::currentIndexChanged, this, &PanelFiltros::rellenarCatalogo);
     rellenarCatalogo();
     m_w.lista->setToolTip(tr("Se aplican de arriba abajo. Ajustar muestra los parámetros y la fórmula."));
     connect(m_w.anadir, &QPushButton::clicked, this, &PanelFiltros::anadir);
@@ -57,7 +67,9 @@ std::vector<PanelFiltros::Info> PanelFiltros::activos() const
 
 void PanelFiltros::setHabilitado(bool libre, bool hayBase)
 {
+    if (!libre) m_transicion->stop();
     m_w.anadir->setEnabled(libre && hayBase);
+    m_categoria->setEnabled(libre);
     m_w.combo->setEnabled(libre);
     m_w.comparar->setEnabled(libre && hayBase);
     m_w.comparar->setToolTip(tr("Comparar imagen e histogramas antes y después"));
@@ -69,7 +81,7 @@ void PanelFiltros::anadir()
 {
     Capa c;
     c.paso = defaultFilterStep(static_cast<Filter>(m_w.combo->currentData().toInt()));
-    if (filterDefinition(c.paso.filter).secondImage) {
+    if (filterDefinition(c.paso.filter).secondImage || c.paso.filter == Filter::Custom) {
         FilterDialog dialog(c.paso, m_w.grupo);
         if (dialog.exec() != QDialog::Accepted) return;
         c.paso = dialog.resultStep();
@@ -127,6 +139,8 @@ void PanelFiltros::actualizarTitulo()
 
 void PanelFiltros::reconstruir()
 {
+    m_transicion->stop();
+    m_transicion->disconnect();
     QListWidget *lista = m_w.lista;
     lista->clear();
     const int n = static_cast<int>(m_capas.size());
@@ -187,6 +201,26 @@ void PanelFiltros::reconstruir()
         h->addWidget(marca);
         h->addWidget(nombre, 2);
         h->addWidget(ajustar);
+        if (c.paso.filter == Filter::Transition) {
+            auto *play = boton(QStringLiteral("▶"), tr("Reproducir transición de A a B; vuelve al paso 0"));
+            play->setObjectName("btnReproducirTransicion");
+            h->addWidget(play);
+            connect(play, &QToolButton::clicked, this, [this, i, fila, detalle] {
+                if (!m_capas[i].activa) return;
+                m_transicion->stop();
+                m_transicion->disconnect();
+                m_capas[i].paso.values[0] = 0;
+                detalle->setText(tr("Paso i: 0 / 100"));
+                emit cambiado(false);
+                connect(m_transicion, &QTimer::timeout, fila, [this, i, detalle] {
+                    const int paso = int(++m_capas[i].paso.values[0]);
+                    detalle->setText(tr("Paso i: %1 / 100").arg(paso));
+                    emit cambiado(false);
+                    if (paso == 100) m_transicion->stop();
+                });
+                m_transicion->start();
+            });
+        }
         h->addWidget(subir);
         h->addWidget(bajar);
         h->addWidget(quitar);
@@ -220,8 +254,10 @@ void PanelFiltros::reconstruir()
 void PanelFiltros::rellenarCatalogo()
 {
     m_w.combo->clear();
+    const bool histograma = m_categoria->currentIndex() == 0;
     for (int i=0; i<static_cast<int>(Filter::Count); ++i) {
         const auto &d=filterDefinition(static_cast<Filter>(i));
+        if (d.histogram != histograma) continue;
         m_w.combo->addItem(QString::fromUtf8(d.name),i);
         m_w.combo->setItemData(m_w.combo->count()-1,QString::fromUtf8(d.description),Qt::ToolTipRole);
     }
@@ -229,6 +265,7 @@ void PanelFiltros::rellenarCatalogo()
 
 void PanelFiltros::editar(int i)
 {
+    m_transicion->stop();
     if (i<0 || i>=static_cast<int>(m_capas.size())) return;
     FilterDialog dialog(m_capas[i].paso,m_w.grupo);
     if (dialog.exec()!=QDialog::Accepted) return;

@@ -21,10 +21,27 @@ cv::Mat adapted(const cv::Mat &image, cv::Size size) {
     cv::resize(image, out, size, 0, 0, cv::INTER_LINEAR);
     return out;
 }
+FilterStep resolved(const FilterStep &input) {
+    if (!input.values.empty()) return input;
+    FilterStep s = defaultFilterStep(input.filter);
+    s.image = input.image;
+    s.mask = input.mask;
+    if (!input.kernel.empty()) s.kernel = input.kernel;
+    const double t = std::clamp(input.intensity, 0.0, 1.0);
+    switch (s.filter) {
+    case Filter::Invert: case Filter::Gray: case Filter::Equalize: s.values[0] = 100*t; break;
+    case Filter::Contrast: s.values[0] = .5+1.5*t; break;
+    default: break;
+    }
+    return s;
+}
 }
 
-void validateFilterStep(const FilterStep &s)
+int defaultIntensity(Filter) { return 100; }
+
+void validateFilterStep(const FilterStep &input)
 {
+    const FilterStep s = resolved(input);
     const auto &d = filterDefinition(s.filter);
     if (s.values.size() != d.parameters.size()) throw std::invalid_argument("Numero de parametros incorrecto");
     for (size_t i=0; i<s.values.size(); ++i) {
@@ -34,8 +51,25 @@ void validateFilterStep(const FilterStep &s)
             throw std::invalid_argument("Parametro fuera de rango");
     }
     switch (s.filter) {
+    case Filter::Gaussian: case Filter::Blur: case Filter::Minimum: case Filter::Maximum:
+    case Filter::Erode: case Filter::Dilate: case Filter::Open: case Filter::Close:
+    case Filter::MorphGradient: case Filter::TopHat: case Filter::BlackHat:
+        if (int(s.values[0])%2==0 || int(s.values[1])%2==0)
+            throw std::invalid_argument("Los tamanos deben ser impares");
+        break;
+    case Filter::Median:
+        if (int(s.values[0])%2==0) throw std::invalid_argument("La mediana necesita tamano impar");
+        break;
     case Filter::PercentileStretch:
         if (s.values[0]>=s.values[1]) throw std::invalid_argument("El percentil inferior debe ser menor que el superior");
+        break;
+    case Filter::Canny:
+        if (s.values[0]>s.values[1]) throw std::invalid_argument("El umbral bajo no puede superar al alto");
+        break;
+    case Filter::Custom:
+        if (s.kernel.empty() || s.kernel.type()!=CV_32FC1 || s.kernel.rows>15 || s.kernel.cols>15
+            || s.kernel.rows%2==0 || s.kernel.cols%2==0 || !cv::checkRange(s.kernel))
+            throw std::invalid_argument("La mascara debe ser float, finita, impar y de hasta 15x15");
         break;
     default: break;
     }
@@ -67,9 +101,10 @@ ImageHistograms imageHistograms(const cv::Mat &bgr)
     return h;
 }
 
-cv::Mat applyFilter(const cv::Mat &bgr, const FilterStep &s)
+cv::Mat applyFilter(const cv::Mat &bgr, const FilterStep &input)
 {
     CV_Assert(!bgr.empty() && bgr.type()==CV_8UC3);
+    const FilterStep s=resolved(input);
     validateFilterStep(s);
     const auto &v=s.values;
     cv::Mat out;
@@ -145,6 +180,89 @@ cv::Mat applyFilter(const cv::Mat &bgr, const FilterStep &s)
         }
         break;
     }
+    case Filter::Gaussian: cv::GaussianBlur(bgr,out,{int(v[0]),int(v[1])},v[2],v[3]); break;
+    case Filter::Blur: cv::blur(bgr,out,{int(v[0]),int(v[1])}); break;
+    case Filter::Median: cv::medianBlur(bgr,out,int(v[0])); break;
+    case Filter::Sobel: case Filter::Scharr: {
+        out.create(bgr.size(),CV_8UC3);
+        for (int y=0;y<bgr.rows;y+=128) {
+            const int end=std::min(y+128,bgr.rows);
+            const cv::Mat rows=bgr.rowRange(y,end);
+            cv::Mat dx,dy,mag;
+            // la ROI conserva los vecinos de la imagen completa
+            if (s.filter==Filter::Sobel) {
+                cv::Sobel(rows,dx,CV_32F,1,0,3); cv::Sobel(rows,dy,CV_32F,0,1,3);
+            } else {
+                cv::Scharr(rows,dx,CV_32F,1,0); cv::Scharr(rows,dy,CV_32F,0,1);
+            }
+            cv::magnitude(dx,dy,mag);
+            mag.convertTo(out.rowRange(y,end),CV_8U,v[0]);
+        }
+        break;
+    }
+    case Filter::Laplacian: {
+        out.create(bgr.size(),CV_8UC3);
+        for (int y=0;y<bgr.rows;y+=128) {
+            const int end=std::min(y+128,bgr.rows);
+            cv::Mat lap,a;
+            cv::Laplacian(bgr.rowRange(y,end),lap,CV_16S);
+            bgr.rowRange(y,end).convertTo(a,CV_32F); lap.convertTo(lap,CV_32F);
+            cv::Mat result=a-v[0]*lap;
+            result.convertTo(out.rowRange(y,end),CV_8U);
+        }
+        break;
+    }
+    case Filter::Canny: {
+        cv::Mat edges; cv::Canny(grayOf(bgr),edges,v[0],v[1]); out=toBgr(edges); break;
+    }
+    case Filter::Emboss: cv::Sobel(bgr,out,CV_8U,1,0,3,1,128); break;
+    case Filter::Sharpen: {
+        cv::Mat kernel(3,3,CV_32F);
+        const float coefficients[]{-1,-1,-1,-1,9,-1,-1,-1,-1};
+        std::copy_n(coefficients,9,kernel.ptr<float>());
+        cv::filter2D(bgr,out,CV_8U,kernel); break;
+    }
+    case Filter::Diagonal: {
+        cv::Mat kernel(3,3,CV_32F);
+        const float coefficients[]{-2,-1,0,-1,0,1,0,1,2};
+        std::copy_n(coefficients,9,kernel.ptr<float>());
+        cv::filter2D(bgr,out,CV_8U,kernel,{-1,-1},128); break;
+    }
+    case Filter::Custom: cv::filter2D(bgr,out,CV_8U,s.kernel,{-1,-1},v[0]); break;
+    case Filter::Minimum: case Filter::Maximum: {
+        cv::Mat kernel=cv::Mat::ones(int(v[1]),int(v[0]),CV_8U);
+        if (s.filter==Filter::Minimum) cv::erode(bgr,out,kernel,{-1,-1},1,cv::BORDER_REPLICATE);
+        else cv::dilate(bgr,out,kernel,{-1,-1},1,cv::BORDER_REPLICATE);
+        break;
+    }
+    case Filter::Erode: case Filter::Dilate: case Filter::Open: case Filter::Close:
+    case Filter::MorphGradient: case Filter::TopHat: case Filter::BlackHat: {
+        cv::Mat kernel;
+        if (int(v[3])==3) kernel=cv::Mat::eye(int(v[1]),int(v[0]),CV_8U);
+        else kernel=cv::getStructuringElement(int(v[3]),{int(v[0]),int(v[1])});
+        const int ops[]={cv::MORPH_ERODE,cv::MORPH_DILATE,cv::MORPH_OPEN,cv::MORPH_CLOSE,
+                         cv::MORPH_GRADIENT,cv::MORPH_TOPHAT,cv::MORPH_BLACKHAT};
+        cv::morphologyEx(bgr,out,ops[int(s.filter)-int(Filter::Erode)],kernel,{-1,-1},int(v[2]));
+        break;
+    }
+    case Filter::LocalStretch: {
+        const int k=2*int(v[0])+1;
+        cv::Mat mini,maxi;
+        const cv::Mat kernel=cv::Mat::ones(k,k,CV_8U);
+        cv::erode(bgr,mini,kernel,{-1,-1},1,cv::BORDER_REPLICATE);
+        cv::dilate(bgr,maxi,kernel,{-1,-1},1,cv::BORDER_REPLICATE);
+        cv::Mat numer=bgr-mini, denom=maxi-mini;
+        cv::divide(numer,denom,out,255); // 0/0 en entero da 0
+        break;
+    }
+    case Filter::Transition: {
+        const int i=int(v[0]); const cv::Mat b=adapted(s.image,bgr.size());
+        if (i==100) { out=b.clone(); break; }
+        cv::Mat a1,b1;
+        cv::blur(bgr,a1,{4*i+1,1}); cv::blur(b,b1,{4*(99-i)+1,1});
+        cv::addWeighted(a1,1-i/100.0,b1,i/100.0,0,out);
+        break;
+    }
     default: throw std::invalid_argument("Filtro desconocido");
     }
     if (s.filter==Filter::Invert || s.filter==Filter::Gray || s.filter==Filter::Equalize)
@@ -152,11 +270,23 @@ cv::Mat applyFilter(const cv::Mat &bgr, const FilterStep &s)
     return out;
 }
 
+cv::Mat applyFilter(const cv::Mat &bgr, Filter filter, double intensity)
+{
+    return applyFilter(bgr, FilterStep{filter,intensity});
+}
+
 cv::Mat applyFilters(const cv::Mat &bgr, const std::vector<FilterStep> &steps)
 {
     cv::Mat out=bgr;
     for (const auto &s:steps) out=applyFilter(out,s);
     return steps.empty() ? bgr.clone() : out;
+}
+
+std::vector<cv::Mat> filterStages(const cv::Mat &bgr, const std::vector<FilterStep> &steps)
+{
+    std::vector<cv::Mat> out{bgr};
+    for (const auto &s:steps) out.push_back(applyFilter(out.back(),s));
+    return out;
 }
 
 namespace {
@@ -169,6 +299,23 @@ void divisionLine(cv::Mat& img, int x)
 }
 
 } // namespace
+
+cv::Mat splitBands(const std::vector<cv::Mat>& stages)
+{
+    CV_Assert(!stages.empty());
+    const cv::Mat& first = stages.front();
+    cv::Mat out = first.clone();
+    const int n = static_cast<int>(stages.size());
+    for (int i = 1; i < n; ++i) {
+        CV_Assert(stages[i].size() == first.size() && stages[i].type() == first.type());
+        const int x0 = i * out.cols / n, x1 = (i + 1) * out.cols / n;
+        if (x1 > x0)
+            stages[i](cv::Rect(x0, 0, x1 - x0, out.rows)).copyTo(out(cv::Rect(x0, 0, x1 - x0, out.rows)));
+    }
+    for (int i = 1; i < n; ++i)
+        divisionLine(out, i * out.cols / n);
+    return out;
+}
 
 cv::Mat splitCompare(const cv::Mat& filtered, const cv::Mat& original, double fraction)
 {
