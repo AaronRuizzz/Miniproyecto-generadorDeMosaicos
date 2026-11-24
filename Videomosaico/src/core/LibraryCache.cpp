@@ -72,7 +72,7 @@ fs::path LibraryCache::videoDir(const fs::path& video) const
     const std::wstring path = normalizedPath(video);
     uint64_t h = fnv1a(path.data(), path.size() * sizeof(wchar_t));
     h = fnv1a(info.videoSize.data(), info.videoSize.size(), h);
-    h = fnv1a(info.videoTime.data(), info.videoTime.size(), h);
+    // la fecha no va en el hash: cambia con el horario de verano y se perdia la cache
     char hex[17];
     std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(h));
     return m_root / (safeName(video) + "_" + hex);
