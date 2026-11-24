@@ -168,8 +168,10 @@ MainWindow::MainWindow(QWidget *parent)
         connect(s, &QSpinBox::valueChanged, this, &MainWindow::actualizarTamResultado);
     connect(ui->comboMezclaFoto, &QComboBox::currentIndexChanged, this, [this](int i) {
         // sin solape la mezcla no cambia nada: se pone un cuarto de tesela (hasta 16 px)
-        if (static_cast<Blend>(i) != Blend::HardCut && ui->spinSolapeFoto->value() == 0)
+        if (static_cast<Blend>(i) != Blend::HardCut && ui->spinSolapeFoto->value() == 0) {
+            const QSignalBlocker bloqueo(ui->spinSolapeFoto);
             ui->spinSolapeFoto->setValue(std::clamp(ui->spinTamCeldaFoto->value() / 4, 1, 16));
+        }
         actualizarTamResultado();
         // si ya hay mosaico se rehace para que se vea el cambio
         if (!m_mosaico.empty())
@@ -482,6 +484,7 @@ void MainWindow::actualizarControles()
     // fotomosaico
     ui->btnImagen->setEnabled(libre);
     ui->actionAbrirImagen->setEnabled(libre);
+    ui->groupParamFoto->setEnabled(libre);
     ui->btnGenerarFoto->setEnabled(libre && hayBiblioteca && hayImagen);
     ui->btnGenerarFoto->setToolTip(!hayBiblioteca ? tr("Falta crear o elegir una biblioteca en la pestaña Biblioteca")
                                    : !hayImagen   ? tr("Falta elegir la imagen objetivo")

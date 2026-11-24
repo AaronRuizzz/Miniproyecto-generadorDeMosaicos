@@ -942,6 +942,9 @@
                    </item>
                    <item row="2" column="1">
                     <widget class="QComboBox" name="comboMezclaFoto">
+                     <property name="toolTip">
+                      <string>La mezcla se aprecia en los píxeles de solapamiento. Para comparar modos, conserva el mismo solapamiento.</string>
+                     </property>
                      <item>
                       <property name="text">
                        <string>Corte duro</string>
