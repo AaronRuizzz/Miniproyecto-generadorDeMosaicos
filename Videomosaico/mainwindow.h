@@ -67,7 +67,7 @@ private:
 
     // videomosaico
     void elegirVideoB();
-    void leerPreviewB();
+    bool mostrarPreviaB(int i);
     void inicioCambiado();
     bool viendoPrevia() const;
     cv::Mat previaB() const;
@@ -81,7 +81,8 @@ private:
     void exportarVideo();
     void abrirResultadoVideo(const QString &mosaico, const QString &objetivo);
     void cerrarResultadoVideo();
-    void mostrarFotograma(int i);
+    bool mostrarFotograma(int i);
+    void actualizarPosicionVideo(int i, int total, double fps);
     void reproducir(bool si);
 
     // vista
@@ -127,7 +128,10 @@ private:
     QString m_videoB;
     VideoInfo m_infoVideoB;
     VideoView m_vistaB;           // B sin bandas negras y con pixeles cuadrados
-    cv::Mat m_previewB;           // fotograma de B en el inicio (antes de generar)
+    cv::VideoCapture m_capB;
+    cv::Mat m_previewB;
+    int m_fotogramaB = -1;
+    bool m_finPrevia = false;
     bool m_verPrevia = false;     // se ve B aunque haya un video generado (al mover el inicio)
     QString m_dirTrabajo;         // carpeta temporal con los videos generados
     std::unique_ptr<QLockFile> m_candado; // dice que la carpeta es de esta ejecucion

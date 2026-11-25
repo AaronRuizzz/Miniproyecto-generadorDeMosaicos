@@ -221,14 +221,23 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionExportarVideo, &QAction::triggered, this, &MainWindow::exportarVideo);
     connect(ui->btnPlay, &QToolButton::clicked, this, [this] { reproducir(!m_timer->isActive()); });
     connect(m_timer, &QTimer::timeout, this, [this] {
-        if (m_fotograma + 1 < m_numFotogramas)
-            mostrarFotograma(m_fotograma + 1);
-        else
+        if (!m_hayVideo) {
+            const int siguiente = m_fotogramaB + 1;
+            m_finPrevia = (m_infoVideoB.frames > 0 && siguiente >= m_infoVideoB.frames) || !mostrarPreviaB(siguiente);
+            if (m_finPrevia)
+                reproducir(false);
+        } else if (!mostrarFotograma(m_fotograma + 1)) {
             reproducir(false);
+        }
     });
     connect(ui->sliderTiempo, &QSlider::valueChanged, this, [this](int v) {
         reproducir(false);
-        mostrarFotograma(v);
+        if (!m_hayVideo) {
+            if (!mostrarPreviaB(v))
+                actualizarPosicionVideo(m_fotogramaB, m_infoVideoB.frames, m_infoVideoB.fps);
+        } else if (!mostrarFotograma(v)) {
+            actualizarPosicionVideo(m_fotograma, m_numFotogramas, m_resumenVideo.fps);
+        }
     });
 
     // vista
@@ -337,6 +346,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         m_hilo->wait();
     }
     cerrarResultadoVideo();
+    m_capB.release();
     m_candado.reset();
     QDir(m_dirTrabajo).removeRecursively();
     event->accept();
@@ -765,30 +775,29 @@ void MainWindow::elegirVideoB()
     struct LoadedVideo {
         VideoInfo info;
         VideoView view;
+        cv::VideoCapture capture;
         cv::Mat preview;
     };
     const auto loaded = std::make_shared<LoadedVideo>();
-    reproducir(false);
     lanzarTrabajo(tr("Abriendo vídeo B"), [fichero, loaded](Worker &w) {
         const auto cancel = [&w] { return w.isCancelled(); };
         loaded->info = probeVideo(aRuta(fichero));
-        if (!loaded->info.ok || loaded->info.fps <= 0.0)
+        if (!loaded->info.ok || !std::isfinite(loaded->info.fps) || loaded->info.fps <= 0.0)
             throw std::runtime_error("No se puede abrir el vídeo B");
         loaded->view = videoView(aRuta(fichero), [&w](int pct, const std::string &msg) {
             w.report(pct * 9 / 10, QString::fromStdString(msg));
         }, cancel);
         checkCancel(cancel);
         w.report(95, tr("Leyendo la vista previa..."));
-        cv::VideoCapture cap(videoPathArg(aRuta(fichero)), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 2});
         cv::Mat frame;
-        if (!cap.isOpened() || !cap.read(frame) || frame.empty())
+        if (!loaded->capture.open(videoPathArg(aRuta(fichero)), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 2})
+            || !loaded->capture.read(frame) || frame.empty())
             throw std::runtime_error("No se puede leer el primer fotograma del vídeo B");
         loaded->preview = viewFrame(frame, loaded->view).clone();
         checkCancel(cancel);
     }, [this, fichero, loaded] {
         const VideoInfo &info = loaded->info;
         // B nuevo: lo generado era del otro B y se quita (como al cambiar de imagen en Foto)
-        reproducir(false);
         cerrarResultadoVideo();
         m_resumenVideo = VideoResult();
         ponerAviso(ui->labelResumenVideo, QString(), false);
@@ -796,7 +805,11 @@ void MainWindow::elegirVideoB()
         m_videoB = fichero;
         m_infoVideoB = info;
         m_vistaB = loaded->view;
+        m_capB = loaded->capture;
         m_previewB = loaded->preview;
+        m_fotogramaB = 0;
+        m_finPrevia = false;
+        actualizarPosicionVideo(m_fotogramaB, info.frames, info.fps);
         ui->editVideoB->setText(QFileInfo(fichero).fileName());
         ui->editVideoB->setToolTip(fichero);
         QString txt = tr("%1 × %2 · %3 FPS · %4").arg(info.size.width).arg(info.size.height).arg(decimal(info.fps, 2)).arg(formatoTiempo(info.duration));
@@ -827,37 +840,44 @@ void MainWindow::elegirVideoB()
     });
 }
 
-// fotograma de B donde empieza el fragmento, para verlo antes de generar
-void MainWindow::leerPreviewB()
+bool MainWindow::mostrarPreviaB(int i)
 {
-    m_previewB.release();
-    if (m_videoB.isEmpty())
-        return;
-    cv::VideoCapture cap(videoPathArg(aRuta(m_videoB)), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 2});
-    const int idx = static_cast<int>(std::lround(ui->dspinInicio->value() * m_infoVideoB.fps));
-    cv::Mat frame;
-    if (cap.isOpened() && (idx <= 0 || cap.set(cv::CAP_PROP_POS_FRAMES, idx)) && cap.read(frame))
-        m_previewB = viewFrame(frame, m_vistaB).clone();
-}
-
-// al mover el inicio se ve ese punto de B; lo generado sigue ahi (▶, la barra de tiempo o Mostrar)
-void MainWindow::inicioCambiado()
-{
-    if (m_worker)
-        return;
-    leerPreviewB();
-    if (m_previewB.empty())
-        return;
-    if (m_hayVideo) {
-        reproducir(false);
-        m_verPrevia = true;
-        statusBar()->showMessage(tr("Vista previa de B en %1 s. El vídeo generado sigue ahí: pulsa ▶ o mueve la barra de tiempo.")
-                                     .arg(decimal(ui->dspinInicio->value())),
-                                 8000);
+    if (!m_capB.isOpened() || i < 0 || (m_infoVideoB.frames > 0 && i >= m_infoVideoB.frames))
+        return false;
+    // se lee seguido hasta que el usuario mueve la barra o cambia el inicio
+    if ((m_finPrevia || i != m_fotogramaB + 1) && !m_capB.set(cv::CAP_PROP_POS_FRAMES, i)) {
+        m_finPrevia = true;
+        return false;
     }
+    cv::Mat frame;
+    if (!m_capB.read(frame) || frame.empty()) {
+        m_finPrevia = true;
+        return false;
+    }
+    m_previewB = viewFrame(frame, m_vistaB);
+    m_fotogramaB = i;
+    m_finPrevia = false;
+    m_verPrevia = true;
+    if (!m_hayVideo)
+        actualizarPosicionVideo(i, m_infoVideoB.frames, m_infoVideoB.fps);
     if (modoVideo() && ui->stackVista->currentWidget() == ui->pageResultado)
         actualizarVista();
     refrescarComparacionVideo();
+    return true;
+}
+
+void MainWindow::inicioCambiado()
+{
+    if (m_worker || !m_capB.isOpened())
+        return;
+    reproducir(false);
+    const int i = static_cast<int>(std::lround(ui->dspinInicio->value() * m_infoVideoB.fps));
+    const int inicio = m_infoVideoB.frames > 0 ? std::min(i, m_infoVideoB.frames - 1) : i;
+    if (mostrarPreviaB(inicio) && m_hayVideo) {
+        statusBar()->showMessage(tr("Vista previa de B en %1 s. Pulsa ▶ o mueve la barra de tiempo para volver al videomosaico.")
+                                     .arg(decimal(ui->dspinInicio->value())),
+                                 8000);
+    }
     actualizarControles();
 }
 
@@ -996,7 +1016,6 @@ void MainWindow::generarVideo()
         if (resp != QMessageBox::Yes)
             return;
     }
-    reproducir(false);
     if (!m_candado) {
         QDir().mkpath(m_dirTrabajo);
         m_candado = std::make_unique<QLockFile>(m_dirTrabajo + "/en_uso.lock");
@@ -1066,10 +1085,6 @@ void MainWindow::abrirResultadoVideo(const QString &mosaico, const QString &obje
     m_numFotogramas = static_cast<int>(m_capMosaico.get(cv::CAP_PROP_FRAME_COUNT));
     m_hayVideo = m_numFotogramas > 0;
     m_fotograma = -1;
-    {
-        const QSignalBlocker bloqueo(ui->sliderTiempo);
-        ui->sliderTiempo->setRange(0, std::max(0, m_numFotogramas - 1));
-    }
     ui->tabModos->setCurrentWidget(ui->tabVideomosaico);
     ui->stackVista->setCurrentWidget(ui->pageResultado);
     {
@@ -1082,7 +1097,7 @@ void MainWindow::abrirResultadoVideo(const QString &mosaico, const QString &obje
 
 void MainWindow::cerrarResultadoVideo()
 {
-    m_timer->stop();
+    reproducir(false);
     m_capMosaico.release();
     m_capObjetivo.release();
     if (!m_videoMosaico.isEmpty())
@@ -1096,14 +1111,13 @@ void MainWindow::cerrarResultadoVideo()
     m_fotograma = -1;
     m_fotoMosaico.release();
     m_fotoObjetivo.release();
-    ui->btnPlay->setText(QStringLiteral("▶"));
-    ui->labelTiempo->setText("00:00 / 00:00");
+    actualizarPosicionVideo(m_fotogramaB, m_infoVideoB.frames, m_infoVideoB.fps);
 }
 
-void MainWindow::mostrarFotograma(int i)
+bool MainWindow::mostrarFotograma(int i)
 {
     if (!m_hayVideo || i < 0 || i >= m_numFotogramas)
-        return;
+        return false;
     // seguido se lee en orden; si no, se salta (MJPG salta exacto)
     if (i != m_fotograma + 1) {
         m_capMosaico.set(cv::CAP_PROP_POS_FRAMES, i);
@@ -1111,41 +1125,55 @@ void MainWindow::mostrarFotograma(int i)
     }
     cv::Mat a, b;
     if (!m_capMosaico.read(a) || !m_capObjetivo.read(b))
-        return;
+        return false;
     m_fotoMosaico = a;
     m_fotoObjetivo = b;
     m_fotograma = i;
     m_verPrevia = false;
-    {
-        const QSignalBlocker bloqueo(ui->sliderTiempo);
-        ui->sliderTiempo->setValue(i);
-    }
-    const double fps = m_resumenVideo.fps > 0.0 ? m_resumenVideo.fps : 10.0;
-    ui->labelTiempo->setText(tr("%1 / %2 · fotograma %3/%4")
-                                 .arg(formatoTiempo(i / fps))
-                                 .arg(formatoTiempo(m_numFotogramas / fps))
-                                 .arg(i + 1)
-                                 .arg(m_numFotogramas));
+    actualizarPosicionVideo(i, m_numFotogramas, m_resumenVideo.fps);
     if (modoVideo() && ui->stackVista->currentWidget() == ui->pageResultado)
         actualizarVista();
     refrescarComparacionVideo();
+    return true;
+}
+
+void MainWindow::actualizarPosicionVideo(int i, int total, double fps)
+{
+    const QSignalBlocker bloqueo(ui->sliderTiempo);
+    ui->sliderTiempo->setRange(0, std::max(0, total - 1));
+    ui->sliderTiempo->setValue(i);
+    const double frecuencia = fps > 0.0 ? fps : 10.0;
+    const QString tiempo = formatoTiempo(std::max(0, i) / frecuencia);
+    if (i < 0)
+        ui->labelTiempo->setText(QStringLiteral("00:00 / 00:00"));
+    else if (total <= 0)
+        ui->labelTiempo->setText(tr("%1 · fotograma %2").arg(tiempo).arg(i + 1));
+    else
+        ui->labelTiempo->setText(tr("%1 / %2 · fotograma %3/%4")
+                                     .arg(tiempo, formatoTiempo(total / frecuencia)).arg(i + 1).arg(total));
 }
 
 void MainWindow::reproducir(bool si)
 {
-    if (si && m_hayVideo) {
-        if (m_fotograma + 1 >= m_numFotogramas)
-            mostrarFotograma(0); // desde el principio
-        else if (m_verPrevia)
-            mostrarFotograma(std::max(0, m_fotograma)); // se estaba viendo B: de vuelta al video
-        ui->stackVista->setCurrentWidget(ui->pageResultado);
-        const double fps = m_resumenVideo.fps > 0.0 ? m_resumenVideo.fps : 10.0;
-        m_timer->start(static_cast<int>(std::lround(1000.0 / fps)));
-        ui->btnPlay->setText(QStringLiteral("⏸"));
-    } else {
+    if (!si || m_worker || !modoVideo() || (!m_hayVideo && !m_capB.isOpened())) {
         m_timer->stop();
         ui->btnPlay->setText(QStringLiteral("▶"));
+        return;
     }
+    const bool previa = !m_hayVideo;
+    if (previa) {
+        if ((m_finPrevia || (m_infoVideoB.frames > 0 && m_fotogramaB + 1 >= m_infoVideoB.frames)) && !mostrarPreviaB(0))
+            return;
+    } else {
+        if (m_fotograma + 1 >= m_numFotogramas && !mostrarFotograma(0))
+            return;
+        m_verPrevia = false;
+    }
+    ui->stackVista->setCurrentWidget(ui->pageResultado);
+    actualizarVista();
+    const double fps = previa ? m_infoVideoB.fps : m_resumenVideo.fps;
+    m_timer->start(static_cast<int>(std::lround(std::clamp(1000.0 / (fps > 0.0 ? fps : 10.0), 1.0, 60000.0))));
+    ui->btnPlay->setText(QStringLiteral("⏸"));
 }
 
 void MainWindow::exportarVideo()
@@ -1383,6 +1411,7 @@ void MainWindow::actualizarComparacion()
 
 void MainWindow::lanzarTrabajo(const QString &titulo, Worker::Job trabajo, std::function<void()> alTerminar)
 {
+    reproducir(false);
     auto *hilo = new QThread(this);
     auto *worker = new Worker(std::move(trabajo));
     worker->moveToThread(hilo);
@@ -1480,8 +1509,8 @@ void MainWindow::actualizarControles()
     // reproduccion y guardar (dependen de la pestaña)
     const bool video = modoVideo();
     ui->dspinInicio->setEnabled(libre);
-    ui->btnPlay->setEnabled(libre && video && m_hayVideo);
-    ui->sliderTiempo->setEnabled(libre && video && m_hayVideo);
+    ui->btnPlay->setEnabled(libre && video && (m_hayVideo || m_capB.isOpened()));
+    ui->sliderTiempo->setEnabled(libre && video && (m_hayVideo ? m_numFotogramas : m_infoVideoB.frames) > 1);
     // la barra de reproduccion y exportar solo tienen sentido en Video
     for (QWidget *w : {static_cast<QWidget *>(ui->btnPlay), static_cast<QWidget *>(ui->sliderTiempo),
                        static_cast<QWidget *>(ui->labelTiempo), static_cast<QWidget *>(ui->btnExportarVideo)})

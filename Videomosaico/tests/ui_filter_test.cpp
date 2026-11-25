@@ -139,7 +139,11 @@ int main(int argc,char **argv)
     const QString video=dir+"/entrada.avi";
     cv::VideoWriter writer(videoOutArg(std::filesystem::path(video.toStdWString())),cv::CAP_OPENCV_MJPEG,
                            cv::VideoWriter::fourcc('M','J','P','G'),10,input.size());
-    for (int i=0;i<8;++i) writer.write(input);
+    for (int i=0;i<8;++i) {
+        cv::Mat frame;
+        input.convertTo(frame, -1, 1.0, i * 8);
+        writer.write(frame);
+    }
     writer.release(); selectedFile=video;
 
     const std::filesystem::path videoPath(video.toStdWString());
@@ -220,6 +224,37 @@ int main(int argc,char **argv)
 
     auto *view=window.findChild<QGraphicsView*>("vistaPrincipal");
     check(view && !view->scene()->items().empty(),"previa visible al terminar la carga");
+    auto *videoPlay = window.findChild<QToolButton*>("btnPlay");
+    auto *timeline = window.findChild<QSlider*>("sliderTiempo");
+    const auto shownVideoFrame = [view] {
+        for (auto *item : view->scene()->items())
+            if (auto *pixmap = qgraphicsitem_cast<QGraphicsPixmapItem*>(item))
+                return pixmap->pixmap().toImage();
+        return QImage{};
+    };
+    const auto waitForVideo = [&] {
+        QEventLoop wait;
+        QTimer::singleShot(250, &wait, &QEventLoop::quit);
+        wait.exec();
+    };
+    const QImage firstFrame = shownVideoFrame();
+    check(videoPlay->isEnabled() && timeline->isEnabled() && timeline->maximum() == 7,
+          "video original listo para reproducir antes de generar");
+    videoPlay->click();
+    waitForVideo();
+    check(timeline->value() > 0 && shownVideoFrame() != firstFrame,
+          "reproducir el original avanza y muestra otros fotogramas");
+    videoPlay->click();
+    const int paused = timeline->value();
+    waitForVideo();
+    check(timeline->value() == paused, "pausar el original conserva el fotograma");
+    timeline->setValue(timeline->maximum());
+    check(shownVideoFrame() != firstFrame, "la barra permite saltar al final del original");
+    videoPlay->click();
+    check(timeline->value() == 0 && shownVideoFrame() == firstFrame,
+          "reproducir al final vuelve al primer fotograma del original");
+    videoPlay->click();
+
     const QString previousVideo=window.findChild<QLineEdit*>("editVideoB")->text();
     loader.start(30); window.findChild<QToolButton*>("btnVideoB")->click();
     window.findChild<QPushButton*>("btnCancelar")->click();
