@@ -1,2 +1,14 @@
 # config local del editor
 .vscode/
+
+# archivos locales y resultados generados
+build/
+build-*/
+cache/
+results/
+entrega/
+.qtcreator/
+CMakeUserPresets.json
+.env
+.env.*
+!.env.example

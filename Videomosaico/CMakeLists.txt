@@ -54,6 +54,19 @@ target_link_libraries(Videomosaico
 add_executable(opencv_smoke tests/opencv_smoke.cpp)
 target_link_libraries(opencv_smoke PRIVATE ${OpenCV_LIBS})
 
+# Pruebas del nucleo
+add_executable(core_test tests/core_test.cpp)
+target_link_libraries(core_test PRIVATE videomosaico_core)
+
+add_executable(filter_test tests/filter_test.cpp)
+target_link_libraries(filter_test PRIVATE videomosaico_core)
+
+get_target_property(_gui_sources Videomosaico SOURCES)
+list(REMOVE_ITEM _gui_sources main.cpp)
+qt_add_executable(ui_filter_test tests/ui_filter_test.cpp ${_gui_sources})
+target_include_directories(ui_filter_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ui_filter_test PRIVATE Qt::Widgets videomosaico_core)
+
 # Copiamos las dll de opencv al lado del exe (ffmpeg y mingw a mano)
 # Las de Qt no, sino Qt no encuentra sus plugins
 if(WIN32)
@@ -69,7 +82,7 @@ if(WIN32)
         list(APPEND _extra_dlls ${_mingw_dlls})
     endif()
 
-    foreach(_target Videomosaico opencv_smoke)
+    foreach(_target Videomosaico opencv_smoke core_test filter_test ui_filter_test)
         add_custom_command(TARGET ${_target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<FILTER:$<TARGET_RUNTIME_DLLS:${_target}>,EXCLUDE,/Qt6[^/]*\\.dll$>"

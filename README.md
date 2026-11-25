@@ -1,6 +1,6 @@
 # Miniproyecto-generadorDeMosaicos
 
-**Videomosaico:** reconstruye un fragmento de un vídeo B usando teselas extraídas de un vídeo A
+**Videomosaico:** reconstruye cada fotograma de un fragmento de vídeo con teselas extraídas de otro vídeo
 **Fotomosáico:** reconstruye una imagen a partir de las teselas de un video dado
 **Aplicación de filtros**
 
