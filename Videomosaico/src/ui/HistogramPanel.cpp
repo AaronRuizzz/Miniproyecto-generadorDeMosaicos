@@ -113,6 +113,11 @@ HistogramPanel::HistogramPanel(QWidget *parent) : QGroupBox(tr("Histograma antes
     connect(m_channel,&QComboBox::currentIndexChanged,this,[this](int c){m_plot->channel=c;m_plot->update();});
 }
 
+void HistogramPanel::setImages(const cv::Mat &before,const cv::Mat &after)
+{
+    setHistograms(imageHistograms(before),imageHistograms(after),before.total());
+}
+
 void HistogramPanel::setHistograms(const ImageHistograms &before,const ImageHistograms &after,size_t pixels)
 {
     m_plot->before=before;

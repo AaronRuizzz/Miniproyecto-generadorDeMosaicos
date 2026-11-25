@@ -1,52 +1,80 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 
-#include "core/Filters.h"
 #include "core/ImageIO.h"
 #include "core/LibraryCache.h"
-#include "core/TileExtractor.h"
 #include "core/TileLibrary.h"
 #include "ui/CamaraDialog.h"
-#include "ui/HistogramPanel.h"
 #include "ui/ImageView.h"
 #include "ui/PanelFiltros.h"
+#include "ui/HistogramPanel.h"
 
-#include <QCheckBox>
 #include <QCloseEvent>
-#include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QListWidgetItem>
-#include <QLocale>
+#include <QLockFile>
 #include <QMessageBox>
 #include <QMouseEvent>
-#include <QPushButton>
 #include <QSignalBlocker>
 #include <QStandardPaths>
-#include <QToolButton>
 #include <QThread>
+#include <QTimer>
+
+#include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <memory>
+#include <filesystem>
+
+namespace fs = std::filesystem;
 
 namespace {
 
-constexpr int kLadoAviso = 8192;     // px: mas grande se pregunta antes de generar
-constexpr int kLadoMaximo = 16384;   // px: mas grande no se puede mostrar
-constexpr int kTeselasFlann = 10000; // con mas teselas se busca con FLANN por defecto
+constexpr double kMemoriaAviso = 1500.0; // MB: a partir de aqui se avisa y se pregunta
+constexpr int kLadoAviso = 8192;         // px: mas grande se pregunta antes de generar
+constexpr int kLadoMaximo = 16384;       // px: mas grande no se puede mostrar
+constexpr double kFragmentoLargo = 10.0; // s: a partir de aqui se avisa de que tardara
+constexpr int kTeselasFlann = 10000;     // con mas teselas se busca con FLANN por defecto
 
-std::filesystem::path ruta(const QString &s)
+fs::path aRuta(const QString &s)
 {
-    return std::filesystem::path(s.toStdWString());
+    return fs::path(s.toStdWString());
+}
+
+QString aTexto(const fs::path &p)
+{
+    return QString::fromStdWString(p.wstring());
+}
+
+QString formatoTiempo(double segundos)
+{
+    const int s = static_cast<int>(segundos + 0.5);
+    return QString("%1:%2").arg(s / 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0'));
+}
+
+QString nTeselas(int n)
+{
+    return n == 1 ? QObject::tr("1 tesela") : QObject::tr("%1 teselas").arg(n);
 }
 
 QString decimal(double v, int d = 1)
 {
     return QLocale().toString(v, 'f', d);
+}
+
+QString resumen(const ExtractionParams &p, int teselas, int version)
+{
+    QString txt = QObject::tr("%1 px · %2").arg(p.tileSize).arg(nTeselas(teselas));
+    if (!p.dropDuplicates)
+        txt += QObject::tr(" · con repetidas");
+    if (version < 2)
+        txt += QObject::tr(" · antigua");
+    return txt;
 }
 
 // dentro de un scroll qt no le da a las etiquetas de varias lineas el alto que necesitan
@@ -65,17 +93,27 @@ void ponerAviso(QLabel *l, const QString &txt, bool aviso)
     ajustarAlto(l);
 }
 
-QString textoTamano(const MosaicParams &p, int solapePedido, cv::Size origen, int teselaBib, bool &aviso)
+void sugerirSolape(int mezcla, const QSpinBox *tamano, QSpinBox *solape)
+{
+    if (static_cast<Blend>(mezcla) != Blend::HardCut && solape->value() == 0) {
+        const QSignalBlocker bloqueo(solape);
+        solape->setValue(std::clamp(tamano->value() / 4, 1, 16));
+    }
+}
+
+// lo que saldra con estos ajustes (lo mismo en Foto y en Video). origen vacio = aun no hay imagen/video
+QString textoTamano(const MosaicParams &p, int solapePedido, cv::Size origen, int teselaBib, bool video, bool &aviso)
 {
     QString txt;
     cv::Size tam(p.cellSize + (p.columns - 1) * (p.cellSize - p.overlap), 0);
     if (origen.empty()) {
         txt = QObject::tr("Cada fila tendrá %1 teselas de %2 px (%3 px de ancho)").arg(p.columns).arg(p.cellSize).arg(tam.width);
     } else {
-        tam = mosaicSize(origen, p.columns, p.cellSize, p.overlap);
+        tam = video ? videoMosaicSize(origen, p, p.cellSize) : mosaicSize(origen, p.columns, p.cellSize, p.overlap);
         const int cols = static_cast<int>(gridPositions(tam.width, p.cellSize, p.overlap).size());
         const int filas = static_cast<int>(gridPositions(tam.height, p.cellSize, p.overlap).size());
-        txt = QObject::tr("Resultado: %1 × %2 teselas de %3 px = %4 × %5 px")
+        txt = (video ? QObject::tr("Cada fotograma: %1 × %2 teselas de %3 px = %4 × %5 px")
+                     : QObject::tr("Resultado: %1 × %2 teselas de %3 px = %4 × %5 px"))
                   .arg(cols)
                   .arg(filas)
                   .arg(p.cellSize)
@@ -94,7 +132,8 @@ QString textoTamano(const MosaicParams &p, int solapePedido, cv::Size origen, in
         aviso = true;
     }
     if (std::max(tam.width, tam.height) > kLadoAviso) {
-        txt += QObject::tr("\nEs una imagen muy grande: tardará más y ocupará mucha memoria.");
+        txt += video ? QObject::tr("\nEs un vídeo muy grande: cada fotograma tardará más y ocupará mucho.")
+                     : QObject::tr("\nEs una imagen muy grande: tardará más y ocupará mucha memoria.");
         aviso = true;
     }
     return txt;
@@ -105,10 +144,9 @@ QString textoTamano(const MosaicParams &p, int solapePedido, cv::Size origen, in
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
+    , m_timer(new QTimer(this))
 {
     ui->setupUi(this);
-    setWindowTitle(tr("Videomosaico"));
-
     m_vista = new ImageView(ui->vistaPrincipal);
     m_vistaFiltro = new ImageView(ui->vistaFiltro);
     m_histogramas = new HistogramPanel(ui->pageFiltro);
@@ -116,30 +154,21 @@ MainWindow::MainWindow(QWidget *parent)
     m_filtrosFoto = new PanelFiltros({ui->groupFiltrosFoto, ui->comboFiltroFoto, ui->btnAnadirFiltroFoto, ui->labelSinFiltrosFoto,
                                       ui->listFiltrosFoto, ui->btnCompararFiltroFoto, ui->btnQuitarFiltroFoto},
                                      this);
-    ui->tabModos->setCurrentWidget(ui->tabBiblioteca);
-    ui->stackVista->setCurrentWidget(ui->pageResultado);
+    m_filtrosVideo = new PanelFiltros({ui->groupFiltrosVideo, ui->comboFiltroVideo, ui->btnAnadirFiltroVideo, ui->labelSinFiltrosVideo,
+                                       ui->listFiltrosVideo, ui->btnCompararFiltroVideo, ui->btnQuitarFiltroVideo},
+                                      this);
 
-    // se puede deslizar, pero los controles siguen bloqueados
-    ui->contenidoVideomosaico->setEnabled(false);
-    ui->tabModos->setTabToolTip(1, tr("Disponible en una etapa posterior"));
+    const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/bibliotecas";
+    m_cache = std::make_unique<LibraryCache>(aRuta(cache));
+    m_ultimaCarpeta = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    // los videos generados van a una carpeta temporal propia (se borra al cerrar)
+    m_dirTrabajo = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/Videomosaico_"
+                   + QString::number(QCoreApplication::applicationPid());
+    limpiarTemporalesViejos();
 
-    ui->btnEliminarBiblioteca->setEnabled(false);
-    ui->btnVerTeselas->setEnabled(false);
-    ui->groupExtraccion->setEnabled(false);
-    ui->btnCrearBiblioteca->setEnabled(false);
-    ui->comboVista->setEnabled(false);
-    ui->btnZoomMas->setEnabled(false);
-    ui->btnZoomMenos->setEnabled(false);
-    ui->btnPlay->setEnabled(false);
-    ui->sliderTiempo->setEnabled(false);
-    ui->btnGuardarPng->setEnabled(false);
-    ui->btnGuardarPng->setText(tr("Guardar imagen..."));
-    ui->btnExportarVideo->setEnabled(false);
-    ui->progressBar->setEnabled(false);
-    ui->btnCancelar->setEnabled(false);
-    ui->actionAbrirVideoB->setEnabled(false);
-    ui->actionExportarVideo->setEnabled(false);
+    ui->statusbar->showMessage(tr("OpenCV %1").arg(QString::fromStdString(cv::getVersionString())));
 
+    // biblioteca
     connect(ui->btnVideoA, &QToolButton::clicked, this, &MainWindow::elegirVideoA);
     connect(ui->actionAbrirVideoA, &QAction::triggered, this, [this] {
         ui->tabModos->setCurrentWidget(ui->tabBiblioteca);
@@ -147,18 +176,13 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(ui->btnCamaraA, &QToolButton::clicked, this, &MainWindow::abrirCamara);
     connect(ui->actionCamara, &QAction::triggered, this, &MainWindow::abrirCamara);
+    connect(ui->listBibliotecas, &QListWidget::itemSelectionChanged, this, &MainWindow::seleccionarBiblioteca);
     connect(ui->btnCrearBiblioteca, &QPushButton::clicked, this, &MainWindow::crearBiblioteca);
-    connect(ui->btnVerTeselas, &QPushButton::clicked, this, &MainWindow::mostrarBibliotecaActual);
-    connect(ui->listBibliotecas, &QListWidget::currentRowChanged, this, [this](int) {
-        actualizarSeleccionBiblioteca();
-    });
-    connect(ui->checkTodasTeselas, &QCheckBox::toggled, this, [this](bool todas) {
-        ui->spinMaxTeselas->setEnabled(!todas);
-        actualizarEstimacion();
-    });
-    connect(ui->spinTamTesela, &QSpinBox::valueChanged, this, [this] { actualizarEstimacion(); });
-    connect(ui->spinMaxTeselas, &QSpinBox::valueChanged, this, [this] { actualizarEstimacion(); });
-    connect(ui->checkDuplicados, &QCheckBox::toggled, this, [this] { actualizarEstimacion(); });
+    connect(ui->btnEliminarBiblioteca, &QPushButton::clicked, this, &MainWindow::eliminarBiblioteca);
+    connect(ui->btnVerTeselas, &QPushButton::clicked, this, &MainWindow::verTeselas);
+    connect(ui->spinTamTesela, &QSpinBox::valueChanged, this, &MainWindow::actualizarEstimacion);
+    connect(ui->spinMaxTeselas, &QSpinBox::valueChanged, this, &MainWindow::actualizarEstimacion);
+    connect(ui->checkTodasTeselas, &QCheckBox::toggled, this, &MainWindow::actualizarEstimacion);
 
     // fotomosaico
     connect(ui->btnImagen, &QToolButton::clicked, this, &MainWindow::elegirImagen);
@@ -167,41 +191,77 @@ MainWindow::MainWindow(QWidget *parent)
     for (QSpinBox *s : {ui->spinColumnasFoto, ui->spinTamCeldaFoto, ui->spinSolapeFoto})
         connect(s, &QSpinBox::valueChanged, this, &MainWindow::actualizarTamResultado);
     connect(ui->comboMezclaFoto, &QComboBox::currentIndexChanged, this, [this](int i) {
-        // sin solape la mezcla no cambia nada: se pone un cuarto de tesela (hasta 16 px)
-        if (static_cast<Blend>(i) != Blend::HardCut && ui->spinSolapeFoto->value() == 0) {
-            const QSignalBlocker bloqueo(ui->spinSolapeFoto);
-            ui->spinSolapeFoto->setValue(std::clamp(ui->spinTamCeldaFoto->value() / 4, 1, 16));
-        }
+        sugerirSolape(i, ui->spinTamCeldaFoto, ui->spinSolapeFoto);
         actualizarTamResultado();
-        // si ya hay mosaico se rehace para que se vea el cambio
         if (!m_mosaico.empty())
             generarFotomosaico();
     });
 
+    // videomosaico
+    connect(ui->btnVideoB, &QToolButton::clicked, this, &MainWindow::elegirVideoB);
+    connect(ui->actionAbrirVideoB, &QAction::triggered, this, [this] {
+        ui->tabModos->setCurrentWidget(ui->tabVideomosaico);
+        elegirVideoB();
+    });
+    // al escribir el inicio a mano solo se busca en B al terminar (no con cada tecla)
+    ui->dspinInicio->setKeyboardTracking(false);
+    connect(ui->dspinInicio, &QDoubleSpinBox::valueChanged, this, &MainWindow::inicioCambiado);
+    for (QDoubleSpinBox *s : {ui->dspinInicio, ui->dspinDuracion})
+        connect(s, &QDoubleSpinBox::valueChanged, this, &MainWindow::actualizarFragmento);
+    connect(ui->spinFps, &QSpinBox::valueChanged, this, &MainWindow::actualizarFragmento);
+    for (QSpinBox *s : {ui->spinColumnasVideo, ui->spinTamCeldaVideo, ui->spinSolapeVideo})
+        connect(s, &QSpinBox::valueChanged, this, &MainWindow::actualizarTamVideo);
+    connect(ui->comboMezclaVideo, &QComboBox::currentIndexChanged, this, [this](int i) {
+        sugerirSolape(i, ui->spinTamCeldaVideo, ui->spinSolapeVideo);
+        actualizarTamVideo();
+    });
+    connect(ui->btnAjustesFoto, &QPushButton::clicked, this, &MainWindow::copiarAjustesFoto);
+    connect(ui->btnGenerarVideo, &QPushButton::clicked, this, &MainWindow::generarVideo);
+    connect(ui->btnExportarVideo, &QPushButton::clicked, this, &MainWindow::exportarVideo);
+    connect(ui->actionExportarVideo, &QAction::triggered, this, &MainWindow::exportarVideo);
+    connect(ui->btnPlay, &QToolButton::clicked, this, [this] { reproducir(!m_timer->isActive()); });
+    connect(m_timer, &QTimer::timeout, this, [this] {
+        if (m_fotograma + 1 < m_numFotogramas)
+            mostrarFotograma(m_fotograma + 1);
+        else
+            reproducir(false);
+    });
+    connect(ui->sliderTiempo, &QSlider::valueChanged, this, [this](int v) {
+        reproducir(false);
+        mostrarFotograma(v);
+    });
+
     // vista
     connect(ui->tabModos, &QTabWidget::currentChanged, this, [this] {
+        reproducir(false);
         // la comparacion abierta es de otra pestaña: se vuelve al resultado
-        if (ui->stackVista->currentWidget() == ui->pageFiltro && !modoFoto())
+        const PanelFiltros *propio = modoVideo() ? m_filtrosVideo : modoBiblioteca() ? nullptr : m_filtrosFoto;
+        if (ui->stackVista->currentWidget() == ui->pageFiltro && m_comparando != propio)
             ui->stackVista->setCurrentWidget(ui->pageResultado);
         actualizarVista();
         actualizarControles();
     });
-    connect(ui->comboVista, &QComboBox::currentIndexChanged, this, [this] { actualizarVista(); });
-    connect(ui->btnZoomAjustar, &QToolButton::clicked, this, [this] { ajustarVista(); });
+    connect(ui->comboVista, &QComboBox::currentIndexChanged, this, [this] {
+        m_verPrevia = false;
+        actualizarVista();
+    });
     connect(ui->btnZoomMas, &QToolButton::clicked, this, [this] { m_vista->zoomIn(); });
     connect(ui->btnZoomMenos, &QToolButton::clicked, this, [this] { m_vista->zoomOut(); });
+    connect(ui->btnZoomAjustar, &QToolButton::clicked, this, [this] { m_vista->fit(); });
     connect(ui->btnGuardarPng, &QPushButton::clicked, this, &MainWindow::guardarPng);
     connect(ui->actionGuardarPng, &QAction::triggered, this, &MainWindow::guardarPng);
 
     // filtros
-    connect(m_filtrosFoto, &PanelFiltros::cambiado, this, &MainWindow::filtrosCambiados);
-    connect(m_filtrosFoto, &PanelFiltros::compararPedido, this, &MainWindow::abrirComparacion);
-    connect(m_filtrosFoto, &PanelFiltros::quitadosTodos, this, [this] {
-        if (ui->stackVista->currentWidget() == ui->pageFiltro) {
-            ui->stackVista->setCurrentWidget(ui->pageResultado);
-            actualizarVista();
-        }
-    });
+    for (PanelFiltros *panel : {m_filtrosFoto, m_filtrosVideo}) {
+        connect(panel, &PanelFiltros::cambiado, this, [this, panel](bool solo) { filtrosCambiados(panel, solo); });
+        connect(panel, &PanelFiltros::compararPedido, this, [this, panel] { abrirComparacion(panel); });
+        connect(panel, &PanelFiltros::quitadosTodos, this, [this, panel] {
+            if (m_comparando == panel && ui->stackVista->currentWidget() == ui->pageFiltro) {
+                ui->stackVista->setCurrentWidget(ui->pageResultado);
+                actualizarVista();
+            }
+        });
+    }
     connect(ui->sliderDivision, &QSlider::valueChanged, this, &MainWindow::actualizarComparacion);
     connect(ui->comboModoComparar, &QComboBox::currentIndexChanged, this, &MainWindow::cambiarModoComparar);
     connect(ui->btnVolverResultado, &QPushButton::clicked, this, [this] {
@@ -215,41 +275,83 @@ MainWindow::MainWindow(QWidget *parent)
             m_fuenteFiltro.release();
             m_filtrada.release();
             m_vistaFiltro->clear();
-            m_comparando = false;
+            m_comparando = nullptr;
         }
     });
     // arrastrar sobre la imagen tambien mueve la division
     ui->vistaFiltro->viewport()->installEventFilter(this);
     ui->vistaFiltro->viewport()->setCursor(Qt::SplitHCursor);
 
+    // en el panel con scroll la rueda cambiaba valores sin querer: solo si tienen el foco
+    for (QWidget *w : ui->tabModos->findChildren<QAbstractSpinBox *>())
+        w->setFocusPolicy(Qt::StrongFocus), w->installEventFilter(this);
+    for (QWidget *w : ui->tabModos->findChildren<QComboBox *>())
+        w->setFocusPolicy(Qt::StrongFocus), w->installEventFilter(this);
+
     connect(ui->btnCancelar, &QPushButton::clicked, this, [this] {
-        if (m_cancel) {
-            m_cancel->store(true);
-            ui->btnCancelar->setEnabled(false);
+        if (m_worker) {
+            m_worker->cancel();
             ui->labelEtapa->setText(tr("Cancelando..."));
         }
     });
-    ui->labelEtapa->setText(tr("Etapa 2: fotomosaico y filtros de histograma"));
-    ui->statusbar->showMessage(tr("Biblioteca y Foto disponibles; Vídeo está bloqueado."));
-    actualizarEstimacion();
+
     actualizarTamResultado();
+    actualizarTamVideo();
     actualizarControles();
 }
 
 MainWindow::~MainWindow()
 {
-    detenerTrabajo();
     delete ui;
+}
+
+// carpetas de videos de ejecuciones que se cerraron mal (p. ej. al parar desde Qt Creator)
+void MainWindow::limpiarTemporalesViejos()
+{
+    const QDir temp(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
+    const QDateTime ahora = QDateTime::currentDateTime();
+    for (const QFileInfo &d : temp.entryInfoList({"Videomosaico_*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (d.absoluteFilePath() == QFileInfo(m_dirTrabajo).absoluteFilePath())
+            continue;
+        const QString candado = d.absoluteFilePath() + "/en_uso.lock";
+        bool borrar;
+        if (QFile::exists(candado)) {
+            // si el proceso que lo puso ya no existe, qt lo da por abandonado y deja cogerlo
+            QLockFile lock(candado);
+            borrar = lock.tryLock(0);
+            lock.unlock();
+        } else {
+            borrar = d.lastModified().secsTo(ahora) > 24 * 3600; // de versiones sin candado
+        }
+        if (borrar)
+            QDir(d.absoluteFilePath()).removeRecursively();
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    detenerTrabajo();
+    // no cerrar con el hilo trabajando
+    if (m_worker && m_hilo) {
+        m_worker->cancel();
+        m_hilo->quit();
+        m_hilo->wait();
+    }
+    cerrarResultadoVideo();
+    m_candado.reset();
+    QDir(m_dirTrabajo).removeRecursively();
     event->accept();
 }
 
 bool MainWindow::eventFilter(QObject *obj, QEvent *event)
 {
+    // rueda sobre un spin o desplegable sin foco: que se mueva el panel, no el valor
+    if (event->type() == QEvent::Wheel && (qobject_cast<QAbstractSpinBox *>(obj) || qobject_cast<QComboBox *>(obj))) {
+        auto *w = static_cast<QWidget *>(obj);
+        if (!w->hasFocus() && w->parentWidget()) {
+            QCoreApplication::sendEvent(w->parentWidget(), event);
+            return true;
+        }
+    }
     // solo en antes/despues (en paso a paso no hay division)
     if (obj == ui->vistaFiltro->viewport() && !m_fuenteFiltro.empty() && ui->comboModoComparar->currentIndex() == 0) {
         const bool pulsar = event->type() == QEvent::MouseButtonPress;
@@ -267,51 +369,46 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
     return QMainWindow::eventFilter(obj, event);
 }
 
-void MainWindow::detenerTrabajo()
-{
-    if (m_cancel)
-        m_cancel->store(true);
-    if (m_hilo) {
-        m_hilo->quit();
-        m_hilo->wait();
-    }
-}
+// ---------------------------------------------------------------- biblioteca
 
 void MainWindow::elegirVideoA()
 {
-    if (m_trabajando)
+    if (m_worker)
         return;
-    const QString nombre = QFileDialog::getOpenFileName(
-        this, tr("Elegir vídeo A"), {}, tr("Vídeos (*.avi *.mp4 *.mkv *.mov *.webm *.wmv *.m4v);;Todos los ficheros (*)"));
-    if (nombre.isEmpty())
+    const QString fichero = QFileDialog::getOpenFileName(
+        this, tr("Elegir vídeo A"), m_ultimaCarpeta,
+        tr("Vídeos (*.mp4 *.avi *.mkv *.mov *.webm *.wmv *.m4v);;Todos los ficheros (*)"));
+    if (fichero.isEmpty())
         return;
-    cargarVideoA(nombre);
+    m_ultimaCarpeta = QFileInfo(fichero).absolutePath();
+    cargarVideoA(fichero);
 }
 
-void MainWindow::cargarVideoA(const QString &nombre)
+void MainWindow::cargarVideoA(const QString &fichero)
 {
-    m_video = ruta(nombre);
-    m_infoVideo = probeVideo(m_video);
-    ui->editVideoA->setText(QFileInfo(nombre).fileName());
-    ui->editVideoA->setToolTip(nombre);
-    if (m_infoVideo.ok) {
-        ui->labelInfoVideoA->setText(tr("%1 × %2 · %3 FPS · %4 s")
-            .arg(m_infoVideo.size.width).arg(m_infoVideo.size.height)
-            .arg(m_infoVideo.fps, 0, 'f', 2).arg(m_infoVideo.duration, 0, 'f', 1));
-    } else {
-        ui->labelInfoVideoA->setText(tr("No se pudo leer la información del vídeo."));
+    const VideoInfo info = probeVideo(aRuta(fichero));
+    if (!info.ok) {
+        QMessageBox::warning(this, tr("Vídeo A"), tr("No se puede abrir el vídeo A:\n%1").arg(fichero));
+        return;
     }
 
-    ui->listBibliotecas->clear();
-    ui->labelEstadoBiblioteca->setText(tr("Buscando bibliotecas guardadas..."));
+    m_videoA = fichero;
+    m_infoVideoA = info;
+    ui->editVideoA->setText(QFileInfo(fichero).fileName());
+    ui->editVideoA->setToolTip(fichero);
+    ui->labelInfoVideoA->setText(tr("%1 × %2 · %3 FPS · %4")
+                                     .arg(info.size.width)
+                                     .arg(info.size.height)
+                                     .arg(decimal(info.fps, 2))
+                                     .arg(formatoTiempo(info.duration)));
+    m_biblioteca.reset();
     actualizarListaBibliotecas();
     actualizarEstimacion();
-    actualizarControles();
 }
 
 void MainWindow::abrirCamara()
 {
-    if (m_trabajando)
+    if (m_worker)
         return;
     // se queda con las bibliotecas (la cache lo reconoce por la ruta)
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/grabaciones";
@@ -327,213 +424,197 @@ void MainWindow::abrirCamara()
 
 void MainWindow::actualizarListaBibliotecas(const QString &seleccionar)
 {
-    ui->listBibliotecas->clear();
-    if (m_video.empty())
-        return;
-
-    LibraryCache cache(ruta(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)) / "bibliotecas");
     int fila = -1;
-    for (const auto &lib : cache.list(m_video)) {
-        auto *item = new QListWidgetItem(tr("%1 px · %2 teselas").arg(lib.params.tileSize).arg(lib.count));
-        item->setData(Qt::UserRole, QString::fromStdWString(lib.dir.wstring()));
-        ui->listBibliotecas->addItem(item);
-        if (!seleccionar.isEmpty() && item->data(Qt::UserRole).toString() == seleccionar)
-            fila = ui->listBibliotecas->count() - 1;
+    {
+        const QSignalBlocker bloqueo(ui->listBibliotecas);
+        ui->listBibliotecas->clear();
+        if (!m_videoA.isEmpty()) {
+            for (const LibrarySummary &s : m_cache->list(aRuta(m_videoA))) {
+                auto *item = new QListWidgetItem(resumen(s.params, s.count, s.version), ui->listBibliotecas);
+                item->setData(Qt::UserRole, aTexto(s.dir));
+                if (aTexto(s.dir) == seleccionar)
+                    fila = ui->listBibliotecas->count() - 1;
+            }
+        }
     }
+    // si no se pide ninguna usamos la primera
     if (fila < 0 && ui->listBibliotecas->count() > 0)
         fila = 0;
     if (fila >= 0)
         ui->listBibliotecas->setCurrentRow(fila);
-    else {
-        ui->labelEstadoBiblioteca->setText(tr("Aún no hay bibliotecas para este vídeo."));
-        ui->btnVerTeselas->setEnabled(false);
-    }
+    else
+        seleccionarBiblioteca();
 }
 
-void MainWindow::actualizarSeleccionBiblioteca()
+void MainWindow::seleccionarBiblioteca()
 {
-    const auto *item = ui->listBibliotecas->currentItem();
+    QListWidgetItem *item = ui->listBibliotecas->currentItem();
     m_biblioteca.reset();
     m_hoja.release();
     if (item) {
         try {
-            m_biblioteca = std::make_shared<TileLibrary>(TileLibrary::load(ruta(item->data(Qt::UserRole).toString())));
-            ui->labelEstadoBiblioteca->setText(tr("Hoja de teselas · %1 teselas · %2 px")
-                .arg(m_biblioteca->size()).arg(m_biblioteca->tileSize()));
+            const fs::path dir = aRuta(item->data(Qt::UserRole).toString());
+            m_biblioteca = std::make_shared<TileLibrary>(TileLibrary::load(dir));
+            // ponemos los parametros con los que se creo (las antiguas no, para no volver a crear una igual)
+            const ExtractionParams &p = m_biblioteca->info.params;
+            if (m_biblioteca->info.version >= 2) {
+                ui->spinTamTesela->setValue(p.tileSize);
+                ui->checkTodasTeselas->setChecked(p.maxTiles <= 0);
+                if (p.maxTiles > 0)
+                    ui->spinMaxTeselas->setValue(p.maxTiles);
+                ui->checkDuplicados->setChecked(p.dropDuplicates);
+            }
         } catch (const std::exception &e) {
-            QMessageBox::warning(this, tr("No se pudo abrir la biblioteca"), QString::fromUtf8(e.what()));
+            QMessageBox::warning(this, tr("Biblioteca"), tr("No se puede cargar la biblioteca:\n%1").arg(QString::fromUtf8(e.what())));
         }
     }
     // por defecto se pinta con teselas del tamano de la biblioteca (lo mas nitido)
     if (m_biblioteca) {
         ui->spinTamCeldaFoto->setValue(m_biblioteca->tileSize());
+        ui->spinTamCeldaVideo->setValue(m_biblioteca->tileSize());
         // FLANN solo compensa con bibliotecas grandes (medido: a partir de unas 10 000)
-        ui->comboBusquedaFoto->setCurrentIndex(m_biblioteca->size() > kTeselasFlann ? 1 : 0);
+        const int busqueda = m_biblioteca->size() > kTeselasFlann ? 1 : 0;
+        ui->comboBusquedaFoto->setCurrentIndex(busqueda);
+        ui->comboBusquedaVideo->setCurrentIndex(busqueda);
     }
     actualizarTamResultado();
-    actualizarVista();
+    actualizarTamVideo();
+    if (modoBiblioteca())
+        actualizarVista(); // la hoja de la nueva
     actualizarControles();
 }
 
 void MainWindow::crearBiblioteca()
 {
-    if (m_video.empty() || !m_infoVideo.ok || m_trabajando)
+    if (m_videoA.isEmpty() || m_worker)
         return;
 
-    ExtractionParams params;
-    params.tileSize = ui->spinTamTesela->value();
-    params.maxTiles = ui->checkTodasTeselas->isChecked() ? 0 : ui->spinMaxTeselas->value();
-    params.dropDuplicates = ui->checkDuplicados->isChecked();
-    const auto video = m_video;
-    const auto raiz = ruta(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)) / "bibliotecas";
-    auto carpeta = std::make_shared<std::filesystem::path>();
+    const ExtractionParams p = parametrosExtraccion();
 
-    lanzarTrabajo(tr("Creando biblioteca"), [video, raiz, params, carpeta](Worker &w) {
-        const CancelFn cancelar = [&w] { return w.isCancelled(); };
-        const ProgressFn progreso = [&w](int pct, const std::string &msg) {
-            w.report(pct * 85 / 100, QString::fromStdString(msg));
-        };
-        TileLibrary lib;
-        lib.info.params = params;
-        LibraryCache::fillVideoInfo(video, lib.info);
-        lib.tiles = extractTiles(video, lib.info.params, progreso, cancelar);
-        if (lib.empty())
-            throw std::runtime_error("El vídeo no ha producido teselas.");
-        lib.computeDescriptors([&w](int pct, const std::string &msg) {
-            w.report(85 + pct / 10, QString::fromStdString(msg));
-        }, cancelar);
-        lib.computeStats();
-        checkCancel(cancelar);
-        w.report(95, tr("Guardando biblioteca..."));
-        LibraryCache cache(raiz);
-        *carpeta = cache.store(video, lib);
-    }, [this, carpeta] {
-        actualizarListaBibliotecas(QString::fromStdWString(carpeta->wstring()));
-        ui->labelEtapa->setText(tr("Biblioteca lista"));
-        ui->statusbar->showMessage(tr("Biblioteca guardada automáticamente."), 5000);
-    });
+    const fs::path video = aRuta(m_videoA);
+    const fs::path dir = m_cache->libraryDir(video, p);
+    if (fs::exists(dir / "library.yml")) {
+        actualizarListaBibliotecas(aTexto(dir));
+        statusBar()->showMessage(tr("Esa biblioteca ya existía, se ha seleccionado"), 5000);
+        return;
+    }
+
+    // no hay tope: si va a necesitar mucha memoria solo se pregunta
+    const ExtractionPlan plan = planExtraction(m_infoVideoA.size, m_infoVideoA.frames, m_infoVideoA.fps, p);
+    if (plan.memoryMB > kMemoriaAviso) {
+        const auto resp = QMessageBox::question(
+            this, tr("Biblioteca muy grande"),
+            tr("Crear esta biblioteca necesitará unos %1 MB de memoria y ocupará unos %2 MB en disco. "
+               "Puede tardar bastante o fallar si el equipo tiene poca memoria.\n\n¿Crearla igualmente?")
+                .arg(decimal(plan.memoryMB, 0))
+                .arg(decimal(plan.diskMB, 0)));
+        if (resp != QMessageBox::Yes)
+            return;
+    }
+
+    const LibraryCache *cache = m_cache.get();
+    auto salida = std::make_shared<fs::path>();
+    lanzarTrabajo(
+        tr("Creando biblioteca"),
+        [=](Worker &w) {
+            const ProgressFn progreso = [&w](int pct, const std::string &msg) { w.report(pct, QString::fromStdString(msg)); };
+            const CancelFn cancelar = [&w] { return w.isCancelled(); };
+
+            TileLibrary lib;
+            lib.info.params = p; // extractTiles apunta cada cuanto ha muestreado
+            LibraryCache::fillVideoInfo(video, lib.info);
+            lib.tiles = extractTiles(video, lib.info.params, progreso, cancelar);
+            if (lib.tiles.empty())
+                throw std::runtime_error("No se ha podido sacar ninguna tesela del vídeo A");
+            lib.computeDescriptors(progreso, cancelar);
+            lib.computeStats();
+            checkCancel(cancelar);
+            w.report(100, QObject::tr("Guardando biblioteca..."));
+            *salida = cache->store(video, lib);
+        },
+        [=] {
+            actualizarListaBibliotecas(aTexto(*salida));
+            statusBar()->showMessage(tr("Biblioteca creada"), 5000);
+            if (m_biblioteca && m_biblioteca->size() < 30) {
+                QMessageBox::information(
+                    this, tr("Pocas teselas"),
+                    tr("Solo se han sacado %1 del vídeo A, así que el mosaico repetirá mucho las mismas piezas.\n\n"
+                       "Para sacar más: desmarca «Descartar teselas casi repetidas» "
+                       "o usa un vídeo más largo y variado.").arg(nTeselas(m_biblioteca->size())));
+            }
+        });
 }
 
-void MainWindow::lanzarTrabajo(const QString &titulo, Worker::Job trabajo, std::function<void()> alTerminar)
+ExtractionParams MainWindow::parametrosExtraccion() const
 {
-    auto *hilo = new QThread(this);
-    auto *worker = new Worker(std::move(trabajo));
-    worker->moveToThread(hilo);
-    m_cancel = worker->cancelFlag();
-    m_hilo = hilo;
-    m_trabajando = true;
-    ui->progressBar->setValue(0);
-    ui->labelEtapa->setText(titulo + "...");
-    ui->statusbar->showMessage(titulo + "...");
-
-    connect(hilo, &QThread::started, worker, &Worker::run);
-    connect(worker, &Worker::progress, this, [this](int pct, const QString &msg) {
-        ui->progressBar->setValue(pct);
-        ui->labelEtapa->setText(msg);
-    });
-    connect(worker, &Worker::finished, this, [this, alTerminar] {
-        ui->progressBar->setValue(100);
-        alTerminar();
-    });
-    connect(worker, &Worker::cancelled, this, [this, titulo] {
-        ui->progressBar->setValue(0);
-        ui->labelEtapa->setText(tr("Cancelado"));
-        ui->statusbar->showMessage(tr("Cancelado: %1").arg(titulo), 5000);
-    });
-    connect(worker, &Worker::failed, this, [this, titulo](const QString &error) {
-        ui->progressBar->setValue(0);
-        ui->labelEtapa->setText(tr("Error"));
-        ui->statusbar->showMessage(error, 7000);
-        QMessageBox::warning(this, titulo, error);
-    });
-
-    connect(worker, &Worker::finished, hilo, &QThread::quit, Qt::DirectConnection);
-    connect(worker, &Worker::cancelled, hilo, &QThread::quit, Qt::DirectConnection);
-    connect(worker, &Worker::failed, hilo, &QThread::quit, Qt::DirectConnection);
-    connect(hilo, &QThread::finished, worker, &QObject::deleteLater);
-    connect(hilo, &QThread::finished, this, [this, hilo] {
-        m_trabajando = false;
-        m_cancel.reset();
-        m_hilo = nullptr;
-        actualizarControles();
-        hilo->deleteLater();
-    });
-    actualizarControles();
-    hilo->start();
+    ExtractionParams p;
+    p.tileSize = ui->spinTamTesela->value();
+    p.maxTiles = ui->checkTodasTeselas->isChecked() ? 0 : ui->spinMaxTeselas->value();
+    p.dropDuplicates = ui->checkDuplicados->isChecked();
+    return p;
 }
 
-void MainWindow::actualizarControles()
+// cuanto va a costar la biblioteca con este video (solo avisa, no limita)
+void MainWindow::actualizarEstimacion()
 {
-    const bool libre = !m_trabajando;
-    const bool hayBiblioteca = m_biblioteca != nullptr;
-    const bool hayImagen = !m_imagen.empty();
-    ui->btnVideoA->setEnabled(libre);
-    ui->actionAbrirVideoA->setEnabled(libre);
-    ui->btnCamaraA->setEnabled(libre);
-    ui->actionCamara->setEnabled(libre);
-    ui->listBibliotecas->setEnabled(libre);
-    ui->groupExtraccion->setEnabled(libre && m_infoVideo.ok);
-    ui->btnCrearBiblioteca->setEnabled(libre && m_infoVideo.ok);
-    ui->btnVerTeselas->setEnabled(libre && hayBiblioteca);
-    ui->btnCancelar->setEnabled(m_trabajando);
-    ui->progressBar->setEnabled(true);
-    ui->btnZoomMas->setEnabled(m_vista->hasImage());
-    ui->btnZoomMenos->setEnabled(m_vista->hasImage());
-    ui->btnZoomAjustar->setEnabled(m_vista->hasImage());
-
-    // fotomosaico
-    ui->btnImagen->setEnabled(libre);
-    ui->actionAbrirImagen->setEnabled(libre);
-    ui->groupParamFoto->setEnabled(libre);
-    ui->btnGenerarFoto->setEnabled(libre && hayBiblioteca && hayImagen);
-    ui->btnGenerarFoto->setToolTip(!hayBiblioteca ? tr("Falta crear o elegir una biblioteca en la pestaña Biblioteca")
-                                   : !hayImagen   ? tr("Falta elegir la imagen objetivo")
-                                                  : QString());
-    m_filtrosFoto->setHabilitado(libre, hayImagen);
-
-    const bool foto = modoFoto();
-    ui->comboVista->setEnabled(foto);
-    const bool guardar = libre && foto && !m_resultado.empty();
-    ui->btnGuardarPng->setEnabled(guardar);
-    ui->actionGuardarPng->setEnabled(guardar);
+    ui->spinMaxTeselas->setEnabled(!ui->checkTodasTeselas->isChecked());
+    QString txt = tr("Se recorre todo el vídeo y se eligen las teselas más variadas.");
+    bool aviso = false;
+    if (m_infoVideoA.ok) {
+        const ExtractionParams p = parametrosExtraccion();
+        const ExtractionPlan plan = planExtraction(m_infoVideoA.size, m_infoVideoA.frames, m_infoVideoA.fps, p);
+        const QString disco = plan.diskMB < 1.0 ? tr("<1") : decimal(plan.diskMB, 0);
+        txt += tr("\nMirará ~%1 fotogramas · disco ~%2 MB · memoria ~%3 MB.")
+                   .arg(QLocale().toString(plan.frames))
+                   .arg(disco)
+                   .arg(decimal(plan.memoryMB, 0));
+        if (p.maxTiles > 0 && plan.maxFromVideo > 0 && p.maxTiles > plan.maxFromVideo)
+            txt += tr("\nVídeo corto: saldrán menos (como mucho %1).").arg(QLocale().toString(plan.maxFromVideo));
+        if (!plan.seek && m_infoVideoA.duration > 20 * 60)
+            txt += tr("\nLeerá el vídeo entero: puede tardar unos minutos.");
+        if (plan.memoryMB > kMemoriaAviso) {
+            txt += tr("\nAviso: mucha memoria, puede ir lento o fallar con poca RAM.");
+            aviso = true;
+        }
+    }
+    ponerAviso(ui->labelAyudaExtraccion, txt, aviso);
 }
 
-void MainWindow::mostrarBibliotecaActual()
+void MainWindow::eliminarBiblioteca()
+{
+    QListWidgetItem *item = ui->listBibliotecas->currentItem();
+    if (!item || m_worker)
+        return;
+    const auto resp = QMessageBox::question(this, tr("Eliminar biblioteca"),
+                                            tr("¿Eliminar la biblioteca «%1»?").arg(item->text()));
+    if (resp != QMessageBox::Yes)
+        return;
+    try {
+        LibraryCache::remove(aRuta(item->data(Qt::UserRole).toString()));
+    } catch (const std::exception &e) {
+        QMessageBox::warning(this, tr("Eliminar biblioteca"), QString::fromUtf8(e.what()));
+    }
+    m_biblioteca.reset();
+    actualizarListaBibliotecas();
+}
+
+void MainWindow::verTeselas()
 {
     if (!m_biblioteca)
         return;
+    reproducir(false);
     ui->tabModos->setCurrentWidget(ui->tabBiblioteca);
     ui->stackVista->setCurrentWidget(ui->pageResultado);
     actualizarVista();
     m_vista->fit();
-}
-
-void MainWindow::actualizarEstimacion()
-{
-    ui->spinMaxTeselas->setEnabled(!ui->checkTodasTeselas->isChecked());
-    if (!m_infoVideo.ok) {
-        ui->labelAyudaExtraccion->setText(tr("Se recorre todo el vídeo y se eligen las teselas con los colores más variados."));
-        return;
-    }
-    ExtractionParams params;
-    params.tileSize = ui->spinTamTesela->value();
-    params.maxTiles = ui->checkTodasTeselas->isChecked() ? 0 : ui->spinMaxTeselas->value();
-    params.dropDuplicates = ui->checkDuplicados->isChecked();
-    const auto plan = planExtraction(m_infoVideo.size, m_infoVideo.frames, m_infoVideo.fps, params);
-    ui->labelAyudaExtraccion->setText(tr("Mirará ~%1 fotogramas · disco ~%2 MB · memoria ~%3 MB.")
-        .arg(plan.frames).arg(plan.diskMB, 0, 'f', 0).arg(plan.memoryMB, 0, 'f', 0));
-}
-
-void MainWindow::ajustarVista()
-{
-    m_vista->fit();
+    statusBar()->showMessage(tr("Hoja de teselas: %1").arg(nTeselas(m_biblioteca->size())), 5000);
 }
 
 // ---------------------------------------------------------------- fotomosaico
 
 void MainWindow::elegirImagen()
 {
-    if (m_trabajando)
+    if (m_worker)
         return;
     const QString fichero = QFileDialog::getOpenFileName(
         this, tr("Elegir imagen objetivo"), m_ultimaCarpeta,
@@ -542,11 +623,12 @@ void MainWindow::elegirImagen()
         return;
     m_ultimaCarpeta = QFileInfo(fichero).absolutePath();
 
-    const cv::Mat img = readImage(ruta(fichero));
+    const cv::Mat img = readImage(aRuta(fichero));
     if (img.empty()) {
         QMessageBox::warning(this, tr("Imagen"), tr("No se puede abrir la imagen:\n%1").arg(fichero));
         return;
     }
+
     // imagen nueva: se pierde el mosaico (los filtros se quedan y se aplican a la nueva)
     m_imagen = img;
     m_mosaico.release();
@@ -585,13 +667,13 @@ void MainWindow::actualizarTamResultado()
 {
     bool aviso = false;
     const QString txt = textoTamano(parametrosFoto(), ui->spinSolapeFoto->value(), m_imagen.empty() ? cv::Size() : m_imagen.size(),
-                                    m_biblioteca ? m_biblioteca->tileSize() : 0, aviso);
+                                    m_biblioteca ? m_biblioteca->tileSize() : 0, false, aviso);
     ponerAviso(ui->labelTamResultadoFoto, txt, aviso);
 }
 
 void MainWindow::generarFotomosaico()
 {
-    if (!m_biblioteca || m_imagen.empty() || m_trabajando)
+    if (!m_biblioteca || m_imagen.empty() || m_worker)
         return;
 
     const MosaicParams p = parametrosFoto();
@@ -643,7 +725,6 @@ void MainWindow::generarFotomosaico()
                 ui->comboVista->setCurrentIndex(0); // resultado
             }
             actualizarVista();
-            ui->labelEtapa->setText(tr("Listo"));
             statusBar()->showMessage(tr("Mosaico de %1 × %2 teselas (%3 × %4 px) en %5 s")
                                          .arg(res->cols)
                                          .arg(res->rows)
@@ -668,16 +749,451 @@ void MainWindow::recalcularResultado()
         m_resultado = applyFilters(baseFoto(), pasos);
 }
 
+// ---------------------------------------------------------------- videomosaico
+
+void MainWindow::elegirVideoB()
+{
+    if (m_worker)
+        return;
+    const QString fichero = QFileDialog::getOpenFileName(
+        this, tr("Elegir vídeo B"), m_ultimaCarpeta,
+        tr("Vídeos (*.mp4 *.avi *.mkv *.mov *.webm *.wmv *.m4v);;Todos los ficheros (*)"));
+    if (fichero.isEmpty())
+        return;
+    m_ultimaCarpeta = QFileInfo(fichero).absolutePath();
+
+    struct LoadedVideo {
+        VideoInfo info;
+        VideoView view;
+        cv::Mat preview;
+    };
+    const auto loaded = std::make_shared<LoadedVideo>();
+    reproducir(false);
+    lanzarTrabajo(tr("Abriendo vídeo B"), [fichero, loaded](Worker &w) {
+        const auto cancel = [&w] { return w.isCancelled(); };
+        loaded->info = probeVideo(aRuta(fichero));
+        if (!loaded->info.ok || loaded->info.fps <= 0.0)
+            throw std::runtime_error("No se puede abrir el vídeo B");
+        loaded->view = videoView(aRuta(fichero), [&w](int pct, const std::string &msg) {
+            w.report(pct * 9 / 10, QString::fromStdString(msg));
+        }, cancel);
+        checkCancel(cancel);
+        w.report(95, tr("Leyendo la vista previa..."));
+        cv::VideoCapture cap(videoPathArg(aRuta(fichero)), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 2});
+        cv::Mat frame;
+        if (!cap.isOpened() || !cap.read(frame) || frame.empty())
+            throw std::runtime_error("No se puede leer el primer fotograma del vídeo B");
+        loaded->preview = viewFrame(frame, loaded->view).clone();
+        checkCancel(cancel);
+    }, [this, fichero, loaded] {
+        const VideoInfo &info = loaded->info;
+        // B nuevo: lo generado era del otro B y se quita (como al cambiar de imagen en Foto)
+        reproducir(false);
+        cerrarResultadoVideo();
+        m_resumenVideo = VideoResult();
+        ponerAviso(ui->labelResumenVideo, QString(), false);
+        m_verPrevia = false;
+        m_videoB = fichero;
+        m_infoVideoB = info;
+        m_vistaB = loaded->view;
+        m_previewB = loaded->preview;
+        ui->editVideoB->setText(QFileInfo(fichero).fileName());
+        ui->editVideoB->setToolTip(fichero);
+        QString txt = tr("%1 × %2 · %3 FPS · %4").arg(info.size.width).arg(info.size.height).arg(decimal(info.fps, 2)).arg(formatoTiempo(info.duration));
+        const cv::Size visto = m_vistaB.size();
+        if (visto != info.size) {
+            QStringList por;
+            if (m_vistaB.content.size() != info.size)
+                por << tr("sin las bandas negras");
+            if (m_vistaB.sarNum != m_vistaB.sarDen)
+                por << tr("con los píxeles %1:%2 corregidos").arg(m_vistaB.sarNum).arg(m_vistaB.sarDen);
+            txt += tr("\nSe usa como %1 × %2 (%3)").arg(visto.width).arg(visto.height).arg(por.join(tr(" y ")));
+        }
+        ponerAviso(ui->labelInfoVideoB, txt, false);
+        {
+            // el inicio no puede pasar del final (y con otro video se empieza desde 0)
+            const QSignalBlocker bloqueo(ui->dspinInicio);
+            ui->dspinInicio->setMaximum(std::max(0.0, info.duration - 0.1));
+            ui->dspinInicio->setValue(0.0);
+        }
+        ui->tabModos->setCurrentWidget(ui->tabVideomosaico);
+        ui->stackVista->setCurrentWidget(ui->pageResultado);
+        {
+            const QSignalBlocker bloqueo(ui->comboVista);
+            ui->comboVista->setCurrentIndex(0);
+        }
+        actualizarTamVideo();
+        actualizarControles();
+    });
+}
+
+// fotograma de B donde empieza el fragmento, para verlo antes de generar
+void MainWindow::leerPreviewB()
+{
+    m_previewB.release();
+    if (m_videoB.isEmpty())
+        return;
+    cv::VideoCapture cap(videoPathArg(aRuta(m_videoB)), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 2});
+    const int idx = static_cast<int>(std::lround(ui->dspinInicio->value() * m_infoVideoB.fps));
+    cv::Mat frame;
+    if (cap.isOpened() && (idx <= 0 || cap.set(cv::CAP_PROP_POS_FRAMES, idx)) && cap.read(frame))
+        m_previewB = viewFrame(frame, m_vistaB).clone();
+}
+
+// al mover el inicio se ve ese punto de B; lo generado sigue ahi (▶, la barra de tiempo o Mostrar)
+void MainWindow::inicioCambiado()
+{
+    if (m_worker)
+        return;
+    leerPreviewB();
+    if (m_previewB.empty())
+        return;
+    if (m_hayVideo) {
+        reproducir(false);
+        m_verPrevia = true;
+        statusBar()->showMessage(tr("Vista previa de B en %1 s. El vídeo generado sigue ahí: pulsa ▶ o mueve la barra de tiempo.")
+                                     .arg(decimal(ui->dspinInicio->value())),
+                                 8000);
+    }
+    if (modoVideo() && ui->stackVista->currentWidget() == ui->pageResultado)
+        actualizarVista();
+    refrescarComparacionVideo();
+    actualizarControles();
+}
+
+bool MainWindow::viendoPrevia() const
+{
+    return !m_previewB.empty() && (!m_hayVideo || m_verPrevia);
+}
+
+// B donde empieza el fragmento, ya al tamano del video
+cv::Mat MainWindow::previaB() const
+{
+    return fitTarget(m_previewB, videoMosaicSize(m_previewB.size(), parametrosVideo().mosaic, ui->spinTamCeldaVideo->value()));
+}
+
+// si se esta comparando el video, que siga a lo que se ve (otro fotograma o la vista previa)
+void MainWindow::refrescarComparacionVideo()
+{
+    if (m_comparando != m_filtrosVideo || ui->stackVista->currentWidget() != ui->pageFiltro)
+        return;
+    if ((viendoPrevia() ? m_previewB : m_fotoMosaico).empty())
+        return;
+    actualizarFiltro();
+}
+
+// tamano de cada fotograma: el del fotomosaico de un fotograma de B
+cv::Size MainWindow::tamVideo() const
+{
+    const VideoParams v = parametrosVideo();
+    return videoMosaicSize(m_vistaB.size(), v.mosaic, v.mosaic.cellSize);
+}
+
+void MainWindow::actualizarTamVideo()
+{
+    bool aviso = false;
+    const QString txt = textoTamano(parametrosVideo().mosaic, ui->spinSolapeVideo->value(),
+                                    m_videoB.isEmpty() ? cv::Size() : m_vistaB.size(),
+                                    m_biblioteca ? m_biblioteca->tileSize() : 0, true, aviso);
+    ponerAviso(ui->labelTamResultadoVideo, txt, aviso);
+    actualizarFragmento(); // lo que ocupa depende del tamano
+    if (modoVideo() && viendoPrevia() && ui->stackVista->currentWidget() == ui->pageResultado)
+        actualizarVista(); // la vista previa sale ya a ese tamano
+}
+
+// lo que va a salir con el fragmento elegido (solo avisa)
+void MainWindow::actualizarFragmento()
+{
+    const VideoParams v = parametrosVideo();
+    QString txt;
+    bool aviso = false;
+    if (m_videoB.isEmpty()) {
+        txt = tr("Elige el vídeo B.");
+    } else {
+        const double fps = std::min(v.fps, m_infoVideoB.fps);
+        const int n = static_cast<int>(sampleFrames(m_infoVideoB.fps, m_infoVideoB.frames, v.start, v.duration, fps).size());
+        // MJPG de un mosaico ~0,3 bytes por pixel y el objetivo algo menos
+        const cv::Size tam = tamVideo();
+        const double mb = n * 0.4 * tam.width * tam.height / (1024.0 * 1024.0);
+        txt = tr("Saldrán %1 fotogramas (unos %2 MB en la carpeta temporal).").arg(n).arg(decimal(std::max(1.0, mb), 0));
+        if (n == 0) {
+            txt = tr("El inicio está después del final de B (dura %1 s).").arg(decimal(m_infoVideoB.duration));
+            aviso = true;
+        } else if (m_infoVideoB.duration > 0.0 && v.start + v.duration > m_infoVideoB.duration + 1e-6) {
+            txt += tr("\nB acaba antes: el fragmento se queda en %1 s.").arg(decimal(m_infoVideoB.duration - v.start));
+            aviso = true;
+        }
+        if (v.fps > m_infoVideoB.fps + 1e-6) {
+            txt += tr("\nB tiene %1 FPS: se usarán esos (no se inventan fotogramas).").arg(decimal(m_infoVideoB.fps, 2));
+            aviso = true;
+        }
+    }
+    if (v.duration > kFragmentoLargo) {
+        txt += tr("\nFragmento largo: tardará más en generarse.");
+        aviso = true;
+    }
+    ponerAviso(ui->labelInfoFragmento, txt, aviso);
+}
+
+VideoParams MainWindow::parametrosVideo() const
+{
+    VideoParams v;
+    v.start = ui->dspinInicio->value();
+    v.duration = ui->dspinDuracion->value();
+    v.fps = ui->spinFps->value();
+    // los mismos parametros que el fotomosaico
+    v.mosaic.alpha = ui->dspinAlfaVideo->value();
+    v.mosaic.avoidRepeats = ui->checkRepeticionesVideo->isChecked();
+    v.mosaic.columns = ui->spinColumnasVideo->value();
+    v.mosaic.colorAdjust = ui->spinAjusteColorVideo->value() / 100.0;
+    v.mosaic.cellSize = ui->spinTamCeldaVideo->value();
+    v.mosaic.overlap = std::min(ui->spinSolapeVideo->value(), v.mosaic.cellSize / 2);
+    v.mosaic.blend = static_cast<Blend>(ui->comboMezclaVideo->currentIndex());
+    v.mosaic.useFlann = ui->comboBusquedaVideo->currentIndex() == 1;
+    v.temporal = ui->groupTemporal->isChecked();
+    v.lambda = ui->dspinLambda->value();
+    v.resetOnCuts = ui->checkCortes->isChecked();
+    return v;
+}
+
+void MainWindow::copiarAjustesFoto()
+{
+    const QSignalBlocker bloqueo(ui->comboMezclaVideo);
+    ui->dspinAlfaVideo->setValue(ui->dspinAlfaFoto->value());
+    ui->spinSolapeVideo->setValue(ui->spinSolapeFoto->value());
+    ui->comboMezclaVideo->setCurrentIndex(ui->comboMezclaFoto->currentIndex());
+    ui->spinColumnasVideo->setValue(ui->spinColumnasFoto->value());
+    ui->spinTamCeldaVideo->setValue(ui->spinTamCeldaFoto->value());
+    ui->spinAjusteColorVideo->setValue(ui->spinAjusteColorFoto->value());
+    ui->comboBusquedaVideo->setCurrentIndex(ui->comboBusquedaFoto->currentIndex());
+    ui->checkRepeticionesVideo->setChecked(ui->checkRepeticiones->isChecked());
+    actualizarTamVideo();
+    statusBar()->showMessage(tr("Ajustes del mosaico copiados de la pestaña Foto"), 4000);
+}
+
+void MainWindow::generarVideo()
+{
+    if (!m_biblioteca || m_videoB.isEmpty() || m_worker)
+        return;
+    const VideoParams v = parametrosVideo();
+    const cv::Size tam = tamVideo();
+    const int lado = std::max(tam.width, tam.height);
+    if (lado > kLadoMaximo) {
+        QMessageBox::warning(this, tr("Videomosaico"),
+                             tr("Cada fotograma saldría de %1 × %2 px y no se podría mostrar (máximo %3 px por lado). "
+                                "Baja las teselas a lo ancho o el tamaño de cada tesela.")
+                                 .arg(tam.width)
+                                 .arg(tam.height)
+                                 .arg(kLadoMaximo));
+        return;
+    }
+    if (lado > kLadoAviso) {
+        const auto resp = QMessageBox::question(this, tr("Videomosaico"),
+                                                tr("Cada fotograma saldrá de %1 × %2 px: tardará bastante y el vídeo ocupará mucho.\n\n"
+                                                   "¿Generarlo igualmente?")
+                                                    .arg(tam.width)
+                                                    .arg(tam.height));
+        if (resp != QMessageBox::Yes)
+            return;
+    }
+    reproducir(false);
+    if (!m_candado) {
+        QDir().mkpath(m_dirTrabajo);
+        m_candado = std::make_unique<QLockFile>(m_dirTrabajo + "/en_uso.lock");
+        m_candado->tryLock(0);
+    }
+    // cada vez con otro nombre: el resultado anterior sigue abierto hasta que acabe este
+    ++m_numGenerado;
+    const QString mosaico = m_dirTrabajo + QString("/mosaico_%1.avi").arg(m_numGenerado);
+    const QString objetivo = m_dirTrabajo + QString("/objetivo_%1.avi").arg(m_numGenerado);
+
+    const std::shared_ptr<TileLibrary> lib = m_biblioteca;
+    const fs::path videoB = aRuta(m_videoB), outM = aRuta(mosaico), outT = aRuta(objetivo);
+    auto res = std::make_shared<VideoResult>();
+    auto ms = std::make_shared<qint64>(0);
+    lanzarTrabajo(
+        tr("Generando videomosaico"),
+        [=](Worker &w) {
+            QElapsedTimer t;
+            t.start();
+            *res = buildVideoMosaic(videoB, *lib, v, outM, outT,
+                                    [&w](int pct, const std::string &msg) { w.report(pct, QString::fromStdString(msg)); },
+                                    [&w] { return w.isCancelled(); });
+            *ms = t.elapsed();
+        },
+        [=] {
+            m_resumenVideo = *res;
+            cerrarResultadoVideo();
+            abrirResultadoVideo(mosaico, objetivo);
+            const VideoResult &r = m_resumenVideo;
+            QString txt = tr("%1 fotogramas de %2 × %3 px a %4 FPS (%5 × %6 teselas), de %7 s a %8 s de B.\n"
+                             "%9 ms por fotograma · cambian el %10 % de las teselas entre fotogramas · distancia media %11")
+                              .arg(r.frames.size())
+                              .arg(r.size.width)
+                              .arg(r.size.height)
+                              .arg(decimal(r.fps, 2))
+                              .arg(r.cols)
+                              .arg(r.rows)
+                              .arg(decimal(r.firstTime))
+                              .arg(decimal(r.lastTime))
+                              .arg(decimal(r.msPerFrame, 0))
+                              .arg(decimal(r.changedMean))
+                              .arg(decimal(r.distanceMean, 3));
+            if (r.cuts > 0) {
+                QStringList donde;
+                for (size_t i = 0; i < r.frames.size(); ++i)
+                    if (r.frames[i].cut)
+                        donde << QString::number(i);
+                txt += r.cuts == 1 ? tr("\n1 corte de escena (fotograma %1)").arg(donde.join(", "))
+                                   : tr("\n%1 cortes de escena (fotogramas %2)").arg(r.cuts).arg(donde.join(", "));
+            }
+            ponerAviso(ui->labelResumenVideo, txt, false);
+            statusBar()->showMessage(tr("Videomosaico generado en %1 s").arg(decimal(*ms / 1000.0, 1)), 8000);
+        });
+}
+
+void MainWindow::abrirResultadoVideo(const QString &mosaico, const QString &objetivo)
+{
+    m_capMosaico.open(videoPathArg(aRuta(mosaico)), cv::CAP_FFMPEG);
+    m_capObjetivo.open(videoPathArg(aRuta(objetivo)), cv::CAP_FFMPEG);
+    if (!m_capMosaico.isOpened() || !m_capObjetivo.isOpened()) {
+        QMessageBox::warning(this, tr("Videomosaico"), tr("No se puede abrir el vídeo generado."));
+        cerrarResultadoVideo();
+        return;
+    }
+    m_videoMosaico = mosaico;
+    m_videoObjetivo = objetivo;
+    m_numFotogramas = static_cast<int>(m_capMosaico.get(cv::CAP_PROP_FRAME_COUNT));
+    m_hayVideo = m_numFotogramas > 0;
+    m_fotograma = -1;
+    {
+        const QSignalBlocker bloqueo(ui->sliderTiempo);
+        ui->sliderTiempo->setRange(0, std::max(0, m_numFotogramas - 1));
+    }
+    ui->tabModos->setCurrentWidget(ui->tabVideomosaico);
+    ui->stackVista->setCurrentWidget(ui->pageResultado);
+    {
+        const QSignalBlocker bloqueo(ui->comboVista);
+        ui->comboVista->setCurrentIndex(0);
+    }
+    mostrarFotograma(0);
+    actualizarControles();
+}
+
+void MainWindow::cerrarResultadoVideo()
+{
+    m_timer->stop();
+    m_capMosaico.release();
+    m_capObjetivo.release();
+    if (!m_videoMosaico.isEmpty())
+        QFile::remove(m_videoMosaico);
+    if (!m_videoObjetivo.isEmpty())
+        QFile::remove(m_videoObjetivo);
+    m_videoMosaico.clear();
+    m_videoObjetivo.clear();
+    m_hayVideo = false;
+    m_numFotogramas = 0;
+    m_fotograma = -1;
+    m_fotoMosaico.release();
+    m_fotoObjetivo.release();
+    ui->btnPlay->setText(QStringLiteral("▶"));
+    ui->labelTiempo->setText("00:00 / 00:00");
+}
+
+void MainWindow::mostrarFotograma(int i)
+{
+    if (!m_hayVideo || i < 0 || i >= m_numFotogramas)
+        return;
+    // seguido se lee en orden; si no, se salta (MJPG salta exacto)
+    if (i != m_fotograma + 1) {
+        m_capMosaico.set(cv::CAP_PROP_POS_FRAMES, i);
+        m_capObjetivo.set(cv::CAP_PROP_POS_FRAMES, i);
+    }
+    cv::Mat a, b;
+    if (!m_capMosaico.read(a) || !m_capObjetivo.read(b))
+        return;
+    m_fotoMosaico = a;
+    m_fotoObjetivo = b;
+    m_fotograma = i;
+    m_verPrevia = false;
+    {
+        const QSignalBlocker bloqueo(ui->sliderTiempo);
+        ui->sliderTiempo->setValue(i);
+    }
+    const double fps = m_resumenVideo.fps > 0.0 ? m_resumenVideo.fps : 10.0;
+    ui->labelTiempo->setText(tr("%1 / %2 · fotograma %3/%4")
+                                 .arg(formatoTiempo(i / fps))
+                                 .arg(formatoTiempo(m_numFotogramas / fps))
+                                 .arg(i + 1)
+                                 .arg(m_numFotogramas));
+    if (modoVideo() && ui->stackVista->currentWidget() == ui->pageResultado)
+        actualizarVista();
+    refrescarComparacionVideo();
+}
+
+void MainWindow::reproducir(bool si)
+{
+    if (si && m_hayVideo) {
+        if (m_fotograma + 1 >= m_numFotogramas)
+            mostrarFotograma(0); // desde el principio
+        else if (m_verPrevia)
+            mostrarFotograma(std::max(0, m_fotograma)); // se estaba viendo B: de vuelta al video
+        ui->stackVista->setCurrentWidget(ui->pageResultado);
+        const double fps = m_resumenVideo.fps > 0.0 ? m_resumenVideo.fps : 10.0;
+        m_timer->start(static_cast<int>(std::lround(1000.0 / fps)));
+        ui->btnPlay->setText(QStringLiteral("⏸"));
+    } else {
+        m_timer->stop();
+        ui->btnPlay->setText(QStringLiteral("▶"));
+    }
+}
+
+void MainWindow::exportarVideo()
+{
+    if (!m_hayVideo || m_worker)
+        return;
+    reproducir(false);
+    QString filtro;
+    QString fichero = QFileDialog::getSaveFileName(this, tr("Exportar vídeo"), m_ultimaCarpeta + "/videomosaico.avi",
+                                                   tr("AVI (MJPG) (*.avi);;MP4 (*.mp4)"), &filtro);
+    if (fichero.isEmpty())
+        return;
+    if (!fichero.endsWith(".avi", Qt::CaseInsensitive) && !fichero.endsWith(".mp4", Qt::CaseInsensitive))
+        fichero += filtro.contains("mp4") ? ".mp4" : ".avi";
+    m_ultimaCarpeta = QFileInfo(fichero).absolutePath();
+
+    const fs::path in = aRuta(m_videoMosaico), out = aRuta(fichero);
+    const std::vector<FilterStep> pasos = m_filtrosVideo->pasos();
+    lanzarTrabajo(
+        tr("Exportando vídeo"),
+        [=](Worker &w) {
+            exportVideo(in, out, pasos, [&w](int pct, const std::string &msg) { w.report(pct, QString::fromStdString(msg)); },
+                        [&w] { return w.isCancelled(); });
+        },
+        [=] {
+            statusBar()->showMessage(pasos.empty() ? tr("Vídeo exportado en %1").arg(fichero)
+                                                   : tr("Vídeo exportado con los filtros en %1").arg(fichero),
+                                     8000);
+        });
+}
+
 // ---------------------------------------------------------------- vista
+
+bool MainWindow::modoVideo() const
+{
+    return ui->tabModos->currentWidget() == ui->tabVideomosaico;
+}
 
 bool MainWindow::modoBiblioteca() const
 {
     return ui->tabModos->currentWidget() == ui->tabBiblioteca;
 }
 
-bool MainWindow::modoFoto() const
+const cv::Mat &MainWindow::hojaTeselas()
 {
-    return ui->tabModos->currentWidget() == ui->tabFotomosaico;
+    if (m_hoja.empty() && m_biblioteca)
+        m_hoja = m_biblioteca->atlas();
+    return m_hoja;
 }
 
 void MainWindow::actualizarVista()
@@ -685,10 +1201,25 @@ void MainWindow::actualizarVista()
     cv::Mat mostrar;
     const int modo = ui->comboVista->currentIndex(); // 0 resultado, 1 original, 2 lado a lado
     if (modoBiblioteca()) {
-        if (m_hoja.empty() && m_biblioteca)
-            m_hoja = m_biblioteca->atlas();
-        mostrar = m_hoja;
-    } else if (modoFoto()) {
+        if (m_biblioteca)
+            mostrar = hojaTeselas();
+    } else if (modoVideo()) {
+        // lo generado, o B donde empieza el fragmento (antes de generar o al mover el inicio)
+        const bool previa = viendoPrevia();
+        const cv::Mat base = previa ? previaB() : m_fotoMosaico;
+        const cv::Mat original = previa ? base : m_fotoObjetivo;
+        if (!base.empty()) {
+            // los filtros del video se aplican al vuelo, no estan en el fichero
+            const std::vector<FilterStep> pasos = m_filtrosVideo->pasos();
+            const cv::Mat res = pasos.empty() ? base : applyFilters(base, pasos);
+            if (modo == 0)
+                mostrar = res;
+            else if (modo == 1 || (previa && pasos.empty()) || original.size() != res.size())
+                mostrar = original;
+            else
+                cv::hconcat(original, res, mostrar);
+        }
+    } else {
         // a la izquierda del lado a lado va lo que se ha usado como base
         const cv::Mat &izquierda = !m_mosaico.empty() ? m_objetivo : m_imagen;
         if (modo == 0)
@@ -704,21 +1235,40 @@ void MainWindow::actualizarVista()
         m_vista->clear();
     else
         m_vista->setImage(mostrar);
-    ui->btnZoomMas->setEnabled(m_vista->hasImage());
-    ui->btnZoomMenos->setEnabled(m_vista->hasImage());
-    ui->btnZoomAjustar->setEnabled(m_vista->hasImage());
 }
 
 void MainWindow::guardarPng()
 {
-    if (!modoFoto() || m_resultado.empty())
+    cv::Mat img;
+    QString nombre = "mosaico.png";
+    if (modoBiblioteca()) {
+        if (!m_biblioteca)
+            return;
+        img = hojaTeselas();
+        nombre = "hoja_de_teselas.png";
+    } else if (modoVideo()) {
+        if (!m_hayVideo || m_fotoMosaico.empty())
+            return;
+        reproducir(false);
+        if (m_verPrevia) {
+            // se guarda el fotograma generado: que se vea lo que se guarda
+            m_verPrevia = false;
+            actualizarVista();
+        }
+        const std::vector<FilterStep> pasos = m_filtrosVideo->pasos();
+        img = pasos.empty() ? m_fotoMosaico : applyFilters(m_fotoMosaico, pasos);
+        nombre = QString("fotograma_%1.png").arg(m_fotograma + 1);
+    } else {
+        img = m_resultado;
+    }
+    if (img.empty())
         return;
-    QString fichero = QFileDialog::getSaveFileName(this, tr("Guardar imagen"), m_ultimaCarpeta + "/mosaico.png", tr("PNG (*.png)"));
+    QString fichero = QFileDialog::getSaveFileName(this, tr("Guardar imagen"), m_ultimaCarpeta + "/" + nombre, tr("PNG (*.png)"));
     if (fichero.isEmpty())
         return;
     if (!fichero.endsWith(".png", Qt::CaseInsensitive))
         fichero += ".png";
-    if (!writeImage(ruta(fichero), m_resultado))
+    if (!writeImage(aRuta(fichero), img))
         QMessageBox::warning(this, tr("Guardar imagen"), tr("No se ha podido guardar:\n%1").arg(fichero));
     else
         statusBar()->showMessage(tr("Guardado en %1").arg(fichero), 5000);
@@ -726,30 +1276,39 @@ void MainWindow::guardarPng()
 
 // ---------------------------------------------------------------- filtros
 
-void MainWindow::filtrosCambiados(bool soloVistaPrevia)
+void MainWindow::filtrosCambiados(PanelFiltros *panel, bool soloVistaPrevia)
 {
     // los parametros se aplican al confirmar sus ajustes
     if (!soloVistaPrevia) {
-        if (!(m_comparando && ui->stackVista->currentWidget() == ui->pageFiltro))
+        if (panel == m_filtrosFoto && !(panel == m_comparando && ui->stackVista->currentWidget() == ui->pageFiltro))
             recalcularResultado();
-        if (modoFoto() && ui->stackVista->currentWidget() == ui->pageResultado) {
-            if (!m_resultado.empty()) {
+        const bool suPestana = (panel == m_filtrosVideo) == modoVideo();
+        if (suPestana && ui->stackVista->currentWidget() == ui->pageResultado) {
+            const bool hayAlgo = panel == m_filtrosFoto ? !m_resultado.empty() : (m_hayVideo || !m_previewB.empty());
+            if (hayAlgo) {
                 const QSignalBlocker bloqueo(ui->comboVista);
                 ui->comboVista->setCurrentIndex(0); // para que se vea el filtro
             }
             actualizarVista();
         }
     }
-    if (m_comparando)
+    if (panel == m_comparando)
         actualizarFiltro(false);
     actualizarControles();
 }
 
-void MainWindow::abrirComparacion()
+void MainWindow::abrirComparacion(PanelFiltros *panel)
 {
-    if (baseFoto().empty())
+    cv::Mat base;
+    if (panel == m_filtrosVideo) {
+        reproducir(false);
+        base = viendoPrevia() ? previaB() : m_fotoMosaico; // lo que se esta viendo
+    } else {
+        base = baseFoto();
+    }
+    if (base.empty())
         return;
-    m_comparando = true;
+    m_comparando = panel;
     // empieza enseñando la original entera, los filtros aparecen al mover la barra
     {
         const QSignalBlocker bloqueo(ui->sliderDivision);
@@ -774,15 +1333,16 @@ void MainWindow::actualizarFiltro(bool reutilizarResultado)
 {
     if (!m_comparando || ui->stackVista->currentWidget() != ui->pageFiltro)
         return;
-    const cv::Mat base = baseFoto();
+    const bool foto = m_comparando == m_filtrosFoto;
+    const cv::Mat base = foto ? baseFoto() : viendoPrevia() ? previaB() : m_fotoMosaico;
     if (base.empty()) return;
-    const std::vector<FilterStep> pasos = m_filtrosFoto->pasos();
+    const std::vector<FilterStep> pasos = m_comparando->pasos();
     const bool bandas = ui->comboModoComparar->currentIndex() != 0;
-    if (!reutilizarResultado) m_resultado.release();
+    if (foto && !reutilizarResultado) m_resultado.release();
     m_fuenteFiltro.release();
     m_filtrada.release();
-    auto comparacion = compareFilters(base, pasos, bandas, 2400, m_resultado);
-    m_resultado = pasos.empty() ? m_mosaico : comparacion.fullResult;
+    auto comparacion = compareFilters(base, pasos, bandas, 2400, foto ? m_resultado : cv::Mat());
+    if (foto) m_resultado = pasos.empty() ? m_mosaico : comparacion.fullResult;
     m_fuenteFiltro = comparacion.before;
     m_filtrada = comparacion.after;
     m_histogramas->setHistograms(comparacion.beforeHistogram, comparacion.afterHistogram, comparacion.pixels);
@@ -797,7 +1357,7 @@ void MainWindow::actualizarFiltro(bool reutilizarResultado)
     const double ancho = static_cast<double>(m_fuenteFiltro.cols) / (pasos.size() + 1);
     std::vector<BandLabel> etiquetas{{0.0, ancho, tr("Original"), tr("Orig."), QColor(150, 150, 150)}};
     int k = 0;
-    for (const PanelFiltros::Info &f : m_filtrosFoto->activos()) {
+    for (const PanelFiltros::Info &f : m_comparando->activos()) {
         ++k;
         etiquetas.push_back({k * ancho, (k + 1) * ancho, QString("+ %1. %2").arg(f.numero).arg(f.nombre),
                              QString::number(f.numero), f.color});
@@ -817,4 +1377,126 @@ void MainWindow::actualizarComparacion()
     m_vistaFiltro->setBandLabels({{0.0, x, tr("Con filtros"), QString(), QColor(224, 160, 48)},
                                   {x, static_cast<double>(m_fuenteFiltro.cols), tr("Original"), QString(),
                                    QColor(150, 150, 150)}});
+}
+
+// ---------------------------------------------------------------- hilo de trabajo
+
+void MainWindow::lanzarTrabajo(const QString &titulo, Worker::Job trabajo, std::function<void()> alTerminar)
+{
+    auto *hilo = new QThread(this);
+    auto *worker = new Worker(std::move(trabajo));
+    worker->moveToThread(hilo);
+
+    connect(hilo, &QThread::started, worker, &Worker::run);
+    connect(worker, &Worker::progress, this, [this](int pct, const QString &msg) {
+        ui->progressBar->setValue(pct);
+        ui->labelEtapa->setText(msg);
+    });
+    connect(worker, &Worker::finished, this, [this, alTerminar] {
+        ui->progressBar->setValue(100);
+        ui->labelEtapa->setText(tr("Listo"));
+        alTerminar();
+    });
+    connect(worker, &Worker::cancelled, this, [this] {
+        ui->progressBar->setValue(0);
+        ui->labelEtapa->setText(tr("Cancelado"));
+    });
+    connect(worker, &Worker::failed, this, [this, titulo](const QString &error) {
+        ui->progressBar->setValue(0);
+        ui->labelEtapa->setText(tr("Error"));
+        QMessageBox::warning(this, titulo, error);
+    });
+
+    // acabe como acabe, se para el hilo y se limpia
+    connect(worker, &Worker::finished, hilo, &QThread::quit);
+    connect(worker, &Worker::cancelled, hilo, &QThread::quit);
+    connect(worker, &Worker::failed, hilo, &QThread::quit);
+    connect(hilo, &QThread::finished, worker, &QObject::deleteLater);
+    connect(hilo, &QThread::finished, hilo, &QObject::deleteLater);
+    connect(hilo, &QThread::finished, this, [this] {
+        m_worker = nullptr;
+        m_hilo = nullptr;
+        actualizarControles();
+    });
+
+    m_worker = worker;
+    m_hilo = hilo;
+    ui->progressBar->setValue(0);
+    ui->labelEtapa->setText(titulo + "...");
+    actualizarControles();
+    hilo->start();
+}
+
+void MainWindow::actualizarControles()
+{
+    const bool libre = m_worker == nullptr;
+    const bool hayVideoA = !m_videoA.isEmpty();
+    const bool hayBiblioteca = m_biblioteca != nullptr;
+    const bool hayImagen = !m_imagen.empty();
+    const bool hayB = !m_videoB.isEmpty();
+
+    // biblioteca
+    ui->btnVideoA->setEnabled(libre);
+    ui->actionAbrirVideoA->setEnabled(libre);
+    ui->btnCamaraA->setEnabled(libre);
+    ui->actionCamara->setEnabled(libre);
+    ui->listBibliotecas->setEnabled(libre && hayVideoA);
+    ui->btnEliminarBiblioteca->setEnabled(libre && ui->listBibliotecas->currentItem() != nullptr);
+    ui->groupExtraccion->setEnabled(libre && hayVideoA);
+    ui->btnVerTeselas->setEnabled(hayBiblioteca);
+    if (hayBiblioteca) {
+        const LibraryInfo &info = m_biblioteca->info;
+        const QString teselas = tr("%1 de %2 px").arg(nTeselas(m_biblioteca->size())).arg(info.params.tileSize);
+        ui->labelEstadoBiblioteca->setText(
+            info.version < 2 ? tr("%1\nVersión antigua: solo tiene teselas del principio del vídeo. "
+                                  "Crea una nueva para aprovechar todo el vídeo.").arg(teselas)
+                             : tr("%1, sacadas de todo el vídeo").arg(teselas));
+    } else {
+        ui->labelEstadoBiblioteca->setText(hayVideoA ? tr("Sin biblioteca: crea una o elige una de la lista")
+                                                     : tr("Sin biblioteca: elige primero el vídeo A"));
+    }
+    ajustarAlto(ui->labelEstadoBiblioteca);
+
+    // fotomosaico
+    ui->btnImagen->setEnabled(libre);
+    ui->actionAbrirImagen->setEnabled(libre);
+    ui->groupParamFoto->setEnabled(libre);
+    ui->btnGenerarFoto->setEnabled(libre && hayBiblioteca && hayImagen);
+    ui->btnGenerarFoto->setToolTip(!hayBiblioteca ? tr("Falta crear o elegir una biblioteca en la pestaña Biblioteca")
+                                   : !hayImagen   ? tr("Falta elegir la imagen objetivo")
+                                                  : QString());
+    m_filtrosFoto->setHabilitado(libre, hayImagen);
+
+    // videomosaico
+    ui->btnVideoB->setEnabled(libre);
+    ui->actionAbrirVideoB->setEnabled(libre);
+    ui->groupParamVideo->setEnabled(libre);
+    ui->btnGenerarVideo->setEnabled(libre && hayBiblioteca && hayB);
+    ui->btnGenerarVideo->setToolTip(!hayBiblioteca ? tr("Falta crear o elegir una biblioteca en la pestaña Biblioteca")
+                                    : !hayB        ? tr("Falta elegir el vídeo B")
+                                                   : QString());
+    m_filtrosVideo->setHabilitado(libre, m_hayVideo || !m_previewB.empty());
+
+    // reproduccion y guardar (dependen de la pestaña)
+    const bool video = modoVideo();
+    ui->dspinInicio->setEnabled(libre);
+    ui->btnPlay->setEnabled(libre && video && m_hayVideo);
+    ui->sliderTiempo->setEnabled(libre && video && m_hayVideo);
+    // la barra de reproduccion y exportar solo tienen sentido en Video
+    for (QWidget *w : {static_cast<QWidget *>(ui->btnPlay), static_cast<QWidget *>(ui->sliderTiempo),
+                       static_cast<QWidget *>(ui->labelTiempo), static_cast<QWidget *>(ui->btnExportarVideo)})
+        w->setVisible(video);
+    ui->btnExportarVideo->setEnabled(libre && m_hayVideo);
+    ui->actionExportarVideo->setEnabled(libre && m_hayVideo);
+    // guardar lo que se ve en cada pestaña
+    const bool biblio = modoBiblioteca();
+    const bool guardar = libre && (video ? m_hayVideo : biblio ? hayBiblioteca : !m_resultado.empty());
+    const QString textoGuardar = video ? tr("Guardar fotograma...") : biblio ? tr("Guardar hoja de teselas...") : tr("Guardar imagen...");
+    ui->btnGuardarPng->setText(textoGuardar);
+    ui->btnGuardarPng->setEnabled(guardar);
+    ui->actionGuardarPng->setText("&" + textoGuardar);
+    ui->actionGuardarPng->setEnabled(guardar);
+    ui->comboVista->setEnabled(!biblio); // en la biblioteca solo hay hoja
+
+    ui->btnCancelar->setEnabled(!libre);
 }

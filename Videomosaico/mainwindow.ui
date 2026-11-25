@@ -502,7 +502,7 @@
                       <string> px</string>
                      </property>
                      <property name="maximum">
-                      <number>16</number>
+                      <number>64</number>
                      </property>
                      <property name="value">
                       <number>0</number>
@@ -518,6 +518,9 @@
                    </item>
                    <item row="3" column="1">
                     <widget class="QComboBox" name="comboMezclaVideo">
+                     <property name="toolTip">
+                      <string>La mezcla se aprecia en los píxeles de solapamiento. Para comparar modos, conserva el mismo solapamiento.</string>
+                     </property>
                      <item>
                       <property name="text">
                        <string>Corte duro</string>

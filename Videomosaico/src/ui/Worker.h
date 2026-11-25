@@ -5,7 +5,6 @@
 
 #include <atomic>
 #include <functional>
-#include <memory>
 
 // ejecuta un trabajo largo en otro hilo (se mueve a un QThread)
 class Worker : public QObject
@@ -19,11 +18,10 @@ public:
 
     // se llaman desde el trabajo
     void report(int percent, const QString& msg);
-    bool isCancelled() const { return m_cancel->load(); }
-    std::shared_ptr<std::atomic<bool>> cancelFlag() const { return m_cancel; }
+    bool isCancelled() const { return m_cancel.load(); }
 
     // se llama desde la ventana (no por señal, el hilo esta ocupado)
-    void cancel() { m_cancel->store(true); }
+    void cancel() { m_cancel.store(true); }
 
 public slots:
     void run();
@@ -36,5 +34,5 @@ signals:
 
 private:
     Job m_job;
-    std::shared_ptr<std::atomic<bool>> m_cancel = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<bool> m_cancel{false};
 };

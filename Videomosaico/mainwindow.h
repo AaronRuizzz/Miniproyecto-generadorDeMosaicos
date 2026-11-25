@@ -1,30 +1,36 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
-#include "core/MosaicBuilder.h"
-#include "core/TileExtractor.h"
-#include "ui/Worker.h"
-
 #include <QMainWindow>
-#include <QPointer>
+#include <QString>
 
 #include <opencv2/core.hpp>
+#include <opencv2/videoio.hpp>
 
-#include <filesystem>
+#include <functional>
 #include <memory>
+#include <vector>
+
+#include "core/Filters.h"
+#include "core/MosaicBuilder.h"
+#include "core/TileExtractor.h"
+#include "core/VideoMosaic.h"
+#include "ui/Worker.h"
+
+class ImageView;
+class LibraryCache;
+class PanelFiltros;
+class HistogramPanel;
+class QThread;
+class QLockFile;
+class QTimer;
+class TileLibrary;
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
 class MainWindow;
 }
 QT_END_NAMESPACE
-
-class HistogramPanel;
-class ImageView;
-class PanelFiltros;
-class TileLibrary;
-class QThread;
-class QCloseEvent;
 
 class MainWindow : public QMainWindow
 {
@@ -39,19 +45,17 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
+    // biblioteca
     void elegirVideoA();
-    void cargarVideoA(const QString &nombre);
-    // camara: lo grabado pasa a ser el video A
+    void cargarVideoA(const QString &fichero);
     void abrirCamara();
-    void crearBiblioteca();
     void actualizarListaBibliotecas(const QString &seleccionar = {});
-    void actualizarSeleccionBiblioteca();
-    void mostrarBibliotecaActual();
+    void seleccionarBiblioteca();
+    void crearBiblioteca();
+    void eliminarBiblioteca();
+    void verTeselas();
+    ExtractionParams parametrosExtraccion() const;
     void actualizarEstimacion();
-    void ajustarVista();
-    void lanzarTrabajo(const QString &titulo, Worker::Job trabajo, std::function<void()> alTerminar);
-    void actualizarControles();
-    void detenerTrabajo();
 
     // fotomosaico
     void elegirImagen();
@@ -61,40 +65,89 @@ private:
     const cv::Mat &baseFoto() const;
     void recalcularResultado();
 
+    // videomosaico
+    void elegirVideoB();
+    void leerPreviewB();
+    void inicioCambiado();
+    bool viendoPrevia() const;
+    cv::Mat previaB() const;
+    void refrescarComparacionVideo();
+    cv::Size tamVideo() const;
+    void actualizarTamVideo();
+    void actualizarFragmento();
+    VideoParams parametrosVideo() const;
+    void copiarAjustesFoto();
+    void generarVideo();
+    void exportarVideo();
+    void abrirResultadoVideo(const QString &mosaico, const QString &objetivo);
+    void cerrarResultadoVideo();
+    void mostrarFotograma(int i);
+    void reproducir(bool si);
+
     // vista
+    bool modoVideo() const;
     bool modoBiblioteca() const;
-    bool modoFoto() const;
+    const cv::Mat &hojaTeselas();
     void actualizarVista();
     void guardarPng();
 
-    void abrirComparacion();
+    // comparacion de filtros (foto o video)
+    void abrirComparacion(PanelFiltros *panel);
     void cambiarModoComparar();
     void actualizarFiltro(bool reutilizarResultado = true);
     void actualizarComparacion();
-    void filtrosCambiados(bool soloVistaPrevia);
+    void filtrosCambiados(PanelFiltros *panel, bool soloVistaPrevia);
+
+    // trabajos largos en otro hilo
+    void lanzarTrabajo(const QString &titulo, Worker::Job trabajo, std::function<void()> alTerminar);
+    void actualizarControles();
+    void limpiarTemporalesViejos();
 
     Ui::MainWindow *ui;
-    std::filesystem::path m_video;
-    VideoInfo m_infoVideo;
-    ImageView *m_vista = nullptr;
-    ImageView *m_vistaFiltro = nullptr;
-    HistogramPanel *m_histogramas = nullptr;
-    PanelFiltros *m_filtrosFoto = nullptr;
-    bool m_comparando = false;
+    ImageView *m_vista;
+    ImageView *m_vistaFiltro;
+    HistogramPanel *m_histogramas;
+    PanelFiltros *m_filtrosFoto;
+    PanelFiltros *m_filtrosVideo;
+    PanelFiltros *m_comparando = nullptr; // panel que se esta comparando
+    std::unique_ptr<LibraryCache> m_cache;
     std::shared_ptr<TileLibrary> m_biblioteca;
-    cv::Mat m_hoja;         // hoja de teselas de la activa (se hace la primera vez que se ve)
-    std::shared_ptr<std::atomic<bool>> m_cancel;
-    QPointer<QThread> m_hilo;
-    bool m_trabajando = false;
+    cv::Mat m_hoja;               // hoja de teselas de la activa (se hace la primera vez que se ve)
+    QString m_videoA;
+    VideoInfo m_infoVideoA;
+    QString m_ultimaCarpeta;
 
     // foto
-    QString m_ultimaCarpeta;
     cv::Mat m_imagen;       // imagen objetivo tal cual se carga
     cv::Mat m_mosaico;      // mosaico sin filtros
     cv::Mat m_objetivo;     // objetivo al mismo tamano que el mosaico (lado a lado)
     cv::Mat m_resultado;    // lo que se ve y se guarda: mosaico + filtros activos
 
+    // video
+    QString m_videoB;
+    VideoInfo m_infoVideoB;
+    VideoView m_vistaB;           // B sin bandas negras y con pixeles cuadrados
+    cv::Mat m_previewB;           // fotograma de B en el inicio (antes de generar)
+    bool m_verPrevia = false;     // se ve B aunque haya un video generado (al mover el inicio)
+    QString m_dirTrabajo;         // carpeta temporal con los videos generados
+    std::unique_ptr<QLockFile> m_candado; // dice que la carpeta es de esta ejecucion
+    int m_numGenerado = 0;
+    QString m_videoMosaico;       // resultado sin filtros
+    QString m_videoObjetivo;      // B recortado al mismo tamano
+    VideoResult m_resumenVideo;
+    bool m_hayVideo = false;
+    cv::VideoCapture m_capMosaico;
+    cv::VideoCapture m_capObjetivo;
+    int m_numFotogramas = 0;
+    int m_fotograma = -1;
+    cv::Mat m_fotoMosaico;
+    cv::Mat m_fotoObjetivo;
+    QTimer *m_timer;
+
     cv::Mat m_fuenteFiltro; // vista reducida, histograma sobre la base completa
     cv::Mat m_filtrada;
+
+    Worker *m_worker = nullptr;
+    QThread *m_hilo = nullptr;
 };
 #endif // MAINWINDOW_H

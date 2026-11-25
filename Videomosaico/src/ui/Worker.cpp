@@ -15,7 +15,7 @@ void Worker::run()
 {
     try {
         m_job(*this);
-        if (isCancelled())
+        if (m_cancel.load())
             emit cancelled();
         else
             emit finished();

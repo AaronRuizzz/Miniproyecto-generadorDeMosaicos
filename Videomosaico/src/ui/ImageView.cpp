@@ -4,37 +4,41 @@
 #include <QFontMetrics>
 #include <QGraphicsPixmapItem>
 #include <QGraphicsRectItem>
-#include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
-#include <QGraphicsView>
-#include <QImage>
 #include <QPen>
+#include <QGraphicsScene>
+#include <QGraphicsView>
 #include <QPixmap>
 #include <QWheelEvent>
 
-ImageView::ImageView(QGraphicsView *view)
+#include <opencv2/imgproc.hpp>
+
+QImage toQImage(const cv::Mat& bgr)
+{
+    if (bgr.empty())
+        return {};
+    const QImage view(bgr.data, bgr.cols, bgr.rows, static_cast<qsizetype>(bgr.step), QImage::Format_BGR888);
+    return view.copy();
+}
+
+ImageView::ImageView(QGraphicsView* view)
     : QObject(view), m_view(view), m_scene(new QGraphicsScene(this)), m_item(new QGraphicsPixmapItem)
 {
     m_scene->addItem(m_item);
     m_view->setScene(m_scene);
     m_view->setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
-    m_view->setDragMode(QGraphicsView::ScrollHandDrag);
     m_view->setBackgroundBrush(QColor(40, 40, 40));
     m_view->viewport()->installEventFilter(this);
 }
 
-void ImageView::setImage(const cv::Mat &bgr)
+void ImageView::setImage(const cv::Mat& bgr)
 {
-    if (bgr.empty()) {
-        clear();
-        return;
-    }
-    const QImage imagen(bgr.data, bgr.cols, bgr.rows, static_cast<qsizetype>(bgr.step), QImage::Format_BGR888);
-    const QPixmap pix = QPixmap::fromImage(imagen.copy());
-    const bool cambiaTamano = pix.size() != m_item->pixmap().size();
+    const QPixmap pix = QPixmap::fromImage(toQImage(bgr));
+    const bool sizeChanged = pix.size() != m_item->pixmap().size();
     m_item->setPixmap(pix);
     m_scene->setSceneRect(m_item->boundingRect());
-    if (cambiaTamano || m_fitMode)
+    // si es del mismo tamano mantenemos el zoom (para la barra de comparar)
+    if (sizeChanged || m_fitMode)
         fit();
     else
         colocarEtiquetas();
@@ -47,7 +51,7 @@ void ImageView::clear()
     setBandLabels({});
 }
 
-void ImageView::setBandLabels(const std::vector<BandLabel> &labels)
+void ImageView::setBandLabels(const std::vector<BandLabel>& labels)
 {
     m_labels = labels;
     colocarEtiquetas();
@@ -55,7 +59,7 @@ void ImageView::setBandLabels(const std::vector<BandLabel> &labels)
 
 void ImageView::colocarEtiquetas()
 {
-    for (QGraphicsItem *it : m_labelItems) {
+    for (QGraphicsItem* it : m_labelItems) {
         m_scene->removeItem(it);
         delete it;
     }
@@ -67,8 +71,8 @@ void ImageView::colocarEtiquetas()
     const double scale = m_view->transform().m11();
     const double px = scale > 0.0 ? 1.0 / scale : 1.0;
     const QFontMetrics fm(m_view->font());
-    for (const BandLabel &l : m_labels) {
-        auto *bar = new QGraphicsRectItem(l.x0, 0.0, l.x1 - l.x0, 6.0 * px);
+    for (const BandLabel& l : m_labels) {
+        auto* bar = new QGraphicsRectItem(l.x0, 0.0, l.x1 - l.x0, 6.0 * px);
         bar->setBrush(l.color);
         bar->setPen(Qt::NoPen);
         bar->setZValue(1);
@@ -80,13 +84,13 @@ void ImageView::colocarEtiquetas()
         const QString txt = fm.horizontalAdvance(l.text) + 24 < anchoPantalla ? l.text : l.shortText;
         if (txt.isEmpty() || fm.horizontalAdvance(txt) + 12 > anchoPantalla)
             continue;
-        auto *fondo = new QGraphicsRectItem(0.0, 0.0, fm.horizontalAdvance(txt) + 12, fm.height() + 6);
+        auto* fondo = new QGraphicsRectItem(0.0, 0.0, fm.horizontalAdvance(txt) + 12, fm.height() + 6);
         fondo->setBrush(QColor(0, 0, 0, 170));
         fondo->setPen(QPen(l.color, 2));
         fondo->setFlag(QGraphicsItem::ItemIgnoresTransformations);
         fondo->setPos(l.x0 + 6.0 * px, 10.0 * px);
         fondo->setZValue(2);
-        auto *texto = new QGraphicsSimpleTextItem(txt, fondo);
+        auto* texto = new QGraphicsSimpleTextItem(txt, fondo);
         texto->setBrush(Qt::white);
         texto->setFont(m_view->font());
         texto->setPos(6, 3);
@@ -131,19 +135,17 @@ void ImageView::zoom(double factor)
 
 void ImageView::actualizarSuavizado()
 {
-    // al ampliar se ven los pixeles sin emborronarlos
-    m_item->setTransformationMode(m_view->transform().m11() < 1.0
-        ? Qt::SmoothTransformation : Qt::FastTransformation);
+    // al reducir suavizamos, al ampliar pixeles nitidos (si no las teselas se ven borrosas)
+    const bool reduciendo = m_view->transform().m11() < 1.0;
+    m_item->setTransformationMode(reduciendo ? Qt::SmoothTransformation : Qt::FastTransformation);
 }
 
-bool ImageView::eventFilter(QObject *obj, QEvent *event)
+bool ImageView::eventFilter(QObject* obj, QEvent* event)
 {
     if (obj == m_view->viewport()) {
         if (event->type() == QEvent::Wheel) {
-            const auto *rueda = static_cast<QWheelEvent *>(event);
-            const int delta = rueda->angleDelta().y() != 0 ? rueda->angleDelta().y() : rueda->pixelDelta().y();
-            if (delta != 0)
-                zoom(delta > 0 ? 1.15 : 1.0 / 1.15);
+            const auto* wheel = static_cast<QWheelEvent*>(event);
+            zoom(wheel->angleDelta().y() > 0 ? 1.15 : 1.0 / 1.15);
             return true;
         }
         if (event->type() == QEvent::Resize && m_fitMode)

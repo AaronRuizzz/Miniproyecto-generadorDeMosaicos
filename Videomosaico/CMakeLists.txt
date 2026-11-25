@@ -23,6 +23,7 @@ add_library(videomosaico_core STATIC
     src/core/TileIndex.h src/core/TileIndex.cpp
     src/core/MosaicBuilder.h src/core/MosaicBuilder.cpp
     src/core/Camera.h src/core/Camera.cpp
+    src/core/VideoMosaic.h src/core/VideoMosaic.cpp
     src/core/Filters.h src/core/Filters.cpp src/core/FilterCatalog.cpp
 )
 target_include_directories(videomosaico_core PUBLIC src)
@@ -84,6 +85,14 @@ install(TARGETS Videomosaico
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
+
+# el script de Qt (windeployqt) no copia las dll de opencv ni su ffmpeg
+if(WIN32)
+    install(FILES
+        "$<FILTER:$<TARGET_RUNTIME_DLLS:Videomosaico>,EXCLUDE,/Qt6[^/]*\\.dll$>"
+        ${_extra_dlls}
+        DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 qt_generate_deploy_app_script(
     TARGET Videomosaico
